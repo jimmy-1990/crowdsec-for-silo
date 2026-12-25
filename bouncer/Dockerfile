@@ -1,4 +1,4 @@
-FROM alpine:3.22
+FROM alpine:3.25
 ARG TARGETARCH
 ARG VERSION=v0.0.38
 RUN set -eu; \
