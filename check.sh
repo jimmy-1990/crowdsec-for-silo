@@ -37,6 +37,10 @@ state() { docker inspect --type container --format '{{.State.Status}}' "$1" 2>/d
 crowdsec() { docker compose exec -T crowdsec "$@"; }
 # Seconds since 1970 for a time such as 2026-01-02T03:04:05.678Z
 epoch() { date -u -d "$(printf '%s' "$1" | cut -c1-19 | tr T ' ')" +%s; }
+# Is this time less than 5 minutes ago? Bouncers ask for bans every 10 seconds.
+recent() {
+  case "$1" in [0-9]*) [ $(($(date +%s) - $(epoch "$1"))) -lt 300 ] ;; *) return 1 ;; esac
+}
 
 check_silo() {
   [ -r .env ] || stop "Can't read .env. Run ./setup.sh first, or run this as the user who did."
@@ -63,6 +67,13 @@ check_crowdsec() {
   [ "$watching" = "$silo" ] ||
     stop "CrowdSec is still set to watch '$watching', not '$silo'. Apply .env: docker compose up -d"
   ok "CrowdSec is running"
+  api=$(docker compose port crowdsec 8080)
+  case "$api" in
+    127.*|10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*) ;;
+    100.6[4-9].*|100.[7-9][0-9].*|100.1[01][0-9].*|100.12[0-7].*) ;; # VPNs such as Tailscale
+    \[f[cd]*|\[::1\]*) ;;
+    *) warn "CrowdSec's API is open on $api, which isn't a private address. Set LAPI_ADDRESS in .env to 127.0.0.1 or this machine's private address, then: docker compose up -d" ;;
+  esac
 }
 
 check_reading() {
@@ -150,6 +161,38 @@ check_addresses() {
   note "Silo's Docker network has no IPv6, so it can't see the real address of anyone who connects directly over IPv6. See 'Real addresses' in the README"
 }
 
+# Would CrowdSec ignore failed sign-ins from this address? Raises no alerts.
+never_banned() {
+  echo "time=$(date -u +%Y-%m-%dT%H:%M:%S.000Z) level=INFO msg=\"apiv2 request\" component=apiv2" \
+    "request_id=0 api_major=2 operation_id=login method=POST path_pattern=/api/v2/auth/login" \
+    "status=401 status_class=4xx error_code=none auth_class=public duration_ms=1 body_bytes=1" \
+    "client_ip=$1" | crowdsec cscli explain -v -f - --type silo 2>&1 | grep -q 'ignored by whitelist'
+}
+
+# Bouncers on other machines. A key used from a second address is listed as name@address.
+check_proxies() {
+  tab=$(printf '\t')
+  # shellcheck disable=SC2016 # expanded inside the container
+  proxies=$(crowdsec sh -c 'cscli bouncers list -o json | yq -p json -o tsv \
+      "[.[] | select(.name | test(\"^silo(@|$)\") | not) | [.last_pull // \"-\", .name, .ip_address]]"' 2>/dev/null |
+    LC_ALL=C sort | awk -F '\t' '{ sub(/@.*/, "", $2); last[$2] = $1 "\t" $2 "\t" $3 } END { for (n in last) print last[n] }')
+  proxy_ok=no
+  while IFS=$tab read -r pulled name address; do
+    [ -n "$name" ] || continue
+    if ! recent "$pulled"; then
+      [ "$pulled" = - ] && when="has never connected" || when="stopped asking for bans at $pulled"
+      fail "Bouncer '$name' $when, so nothing is blocked there. On that machine, look at: docker compose logs bouncer. If you don't use it any more: docker compose exec crowdsec cscli bouncers delete '$name'"
+      continue
+    fi
+    ok "Bouncer '$name' at $address is getting bans from CrowdSec"
+    proxy_ok=yes
+    never_banned "$address" ||
+      warn "The proxy's address, $address, could get banned, which would cut off everyone who comes through it. Add it to crowdsec/parsers/silo-allowlist.yaml, then: docker compose restart crowdsec"
+  done <<E
+$proxies
+E
+}
+
 check_blocking() {
   proxied="visitors who come through a reverse proxy on another machine, or a tunnel such as Cloudflare Tunnel. They are still detected, but have to be blocked at the proxy"
   bouncer=$(docker compose --profile enforce ps -aq bouncer)
@@ -158,22 +201,19 @@ check_blocking() {
   case "$bouncer_state" in
     running) ;;
     ''|created|exited)
-      note "Blocking is off. To turn it on: docker compose --profile enforce up -d --build"
-      note "Blocking here can't stop $proxied"
+      note "Blocking is off on this machine. To turn it on: docker compose --profile enforce up -d --build"
+      [ "$proxy_ok" = yes ] || note "Blocking here can't stop $proxied"
       return ;;
     *) fail "The bouncer is $bouncer_state, so nothing is blocked. Look at: docker compose logs bouncer"; return ;;
   esac
   # shellcheck disable=SC2016 # expanded inside the container
   pulled=$(crowdsec sh -c 'cscli bouncers list -o json |
-    yq -p json "[.[] | select(.name | test(\"^silo\")) | .last_pull // \"\"] | sort | .[-1]"' 2>/dev/null)
-  case "$pulled" in
-    [0-9]*)
-      if [ $(($(date +%s) - $(epoch "$pulled"))) -lt 300 ]; then
-        ok "Blocking is on, and the bouncer is getting bans from CrowdSec"
-        note "It can't stop $proxied"
-        return
-      fi ;;
-  esac
+    yq -p json "[.[] | select(.name | test(\"^silo(@|$)\")) | .last_pull // \"\"] | sort | .[-1]"' 2>/dev/null)
+  if recent "$pulled"; then
+    ok "Blocking is on, and the bouncer is getting bans from CrowdSec"
+    [ "$proxy_ok" = yes ] || note "It can't stop $proxied"
+    return
+  fi
   fail "The bouncer is running but isn't getting bans from CrowdSec. If it just started, try again in a minute. Otherwise look at: docker compose logs bouncer"
 }
 
@@ -182,5 +222,6 @@ check_crowdsec
 check_reading
 check_parsing
 check_addresses
+check_proxies
 check_blocking
 [ "$failed" = no ]

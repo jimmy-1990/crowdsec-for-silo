@@ -1,0 +1,15 @@
+# Only the bouncer, for a reverse proxy on another machine than Silo. See "Block at a
+# reverse proxy" in the README. On the Silo machine, use the file one folder up.
+name: crowdsec-for-silo-proxy
+
+services:
+  bouncer:
+    build: .
+    restart: unless-stopped
+    network_mode: host
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN, NET_RAW]
+    environment:
+      BOUNCER_KEY: ${BOUNCER_KEY:?set it in .env}
+      LAPI_ADDRESS: ${LAPI_ADDRESS:?set it in .env}
+      LAPI_PORT: ${LAPI_PORT:-8081}

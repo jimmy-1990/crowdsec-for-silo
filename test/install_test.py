@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Follow the README on a fresh Docker host, then guess passwords from outside.
+"""Follow the README on fresh Docker hosts, then guess passwords from outside.
 
-The host is itself a container, so blocking uses a real firewall and real published
-ports without touching the firewall of this machine. Needs Docker and internet access,
-and runs that container with --privileged.
+One host runs Silo, the other a reverse proxy. Both are containers, so blocking uses a
+real firewall and real published ports without touching the firewall of this machine.
+Needs Docker and internet access, and runs those containers with --privileged.
 """
 import os
 import subprocess
@@ -13,11 +13,25 @@ import unittest
 from run import ROOT, docker
 
 NAME = f"silo-install-{os.getpid()}"
-HOST4, HOST6 = "198.18.78.2", "2001:db8:78::2"
+PROXY = f"{NAME}-proxy"
+ROUTER = f"{NAME}-router"
 # Visitors come through a router, like real ones. On the host's own network, a ban would
 # also drop their IPv6 neighbour lookups and hide a missing firewall rule.
 VISITORS = f"{NAME}-visitors"
-PUBLISHED, DIRECT = 8090, 8092  # forward path and input path through the firewall
+# Between the proxy and Silo. These addresses aren't private ones, so check.sh should warn
+# that the API isn't on a private address and that the proxy could get banned.
+LINK = f"{NAME}-link"
+LINK_SILO, LINK_PROXY = "198.18.80.2", "198.18.80.4"
+NETWORKS = {
+    NAME: ("198.18.78.0/24", "2001:db8:78::/64"),
+    VISITORS: ("198.18.79.0/24", "2001:db8:79::/48"),
+    LINK: ("198.18.80.0/24", "2001:db8:80::/64"),
+}
+# Where visitors connect: host, port
+PUBLISHED = (NAME, 8090)  # forward path through the firewall
+DIRECT = (NAME, 8092)  # input path
+PROXIED = (PROXY, 80)
+ADDRESSES = {NAME: ("198.18.78.2", "2001:db8:78::2"), PROXY: ("198.18.78.4", "2001:db8:78::4")}
 
 # Like Silo's own compose file, with IPv6 turned on the way the README says.
 SILO = """name: silo-stack
@@ -33,43 +47,52 @@ IPV6 = """networks:
   default:
     enable_ipv6: true
 """
+NGINX = f"""name: web
+services:
+  nginx:
+    image: nginx:alpine
+    ports: ["80:80"]
+    configs: [{{source: site, target: /etc/nginx/conf.d/default.conf}}]
+configs:
+  site:
+    content: |
+      server {{
+        listen 80;
+        listen [::]:80;
+        location / {{
+          proxy_pass http://{LINK_SILO}:8090;
+          proxy_set_header X-Forwarded-For $$remote_addr;
+        }}
+      }}
+"""
 
 
 class Install(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.addClassCleanup(subprocess.run, ["docker", "network", "rm", NAME, VISITORS],
+        cls.addClassCleanup(subprocess.run, ["docker", "network", "rm", *NETWORKS],
                             capture_output=True)
-        cls.addClassCleanup(subprocess.run, ["docker", "rm", "-fv", NAME, f"{NAME}-router"],
+        cls.addClassCleanup(subprocess.run, ["docker", "rm", "-fv", NAME, PROXY, ROUTER],
                             capture_output=True)
-        docker("network", "create", "--ipv6", "--subnet", "198.18.78.0/24",
-               "--subnet", "2001:db8:78::/64", NAME)
-        docker("network", "create", "--ipv6", "--subnet", "198.18.79.0/24",
-               "--subnet", "2001:db8:79::/48", VISITORS)
-        docker("create", "--name", f"{NAME}-router", "--network", NAME, "--init",
+        for name, (ipv4, ipv6) in NETWORKS.items():
+            docker("network", "create", "--ipv6", "--subnet", ipv4, "--subnet", ipv6, name)
+        docker("create", "--name", ROUTER, "--network", NAME, "--init",
                "--ip", "198.18.78.3", "--ip6", "2001:db8:78::3",
                "--sysctl", "net.ipv4.ip_forward=1", "--sysctl", "net.ipv6.conf.all.forwarding=1",
                "alpine:3.22", "sleep", "infinity")
         docker("network", "connect", "--ip", "198.18.79.3", "--ip6", "2001:db8:79::3",
-               VISITORS, f"{NAME}-router")
-        docker("start", f"{NAME}-router")
-        docker("run", "-d", "--privileged", "--name", NAME, "--network", NAME,
-               "--ip", HOST4, "--ip6", HOST6, "-w", "/app",
-               "-e", "DOCKER_TLS_CERTDIR=", "docker:29-dind")
-        cls.wait(lambda: cls.works("docker info"))
-        cls.host("ip route add 198.18.79.0/24 via 198.18.78.3 &&"
-                 "ip -6 route add 2001:db8:79::/48 via 2001:db8:78::3")
-        cls.host("mkdir /silo")
+               VISITORS, ROUTER)
+        docker("start", ROUTER)
+        cls.boot(NAME, LINK_SILO)
+        cls.boot(PROXY, LINK_PROXY)
+
         files = subprocess.run(["git", "ls-files", "-co", "--exclude-standard"], cwd=ROOT,
                                check=True, capture_output=True, text=True).stdout
-        packed = subprocess.run(["tar", "c", "-T", "-"], cwd=ROOT, check=True,
-                                input=files.encode(), capture_output=True).stdout
-        subprocess.run(["docker", "exec", "-i", NAME, "tar", "x", "-C", "/app"],
-                       input=packed, check=True)
+        cls.copy(NAME, files)
         cls.host("docker pull -q python:3-alpine &&"
                  "docker tag python:3-alpine ghcr.io/silo-server/silo-server:stand-in &&"
                  "docker run -d --network host -v /app/test:/test:ro python:3-alpine"
-                 f" python /test/stand_in.py {DIRECT}")
+                 f" python /test/stand_in.py {DIRECT[1]}")
         cls.silo(SILO + IPV6)
         # From here on, the README.
         cls.host("sed -i s/ONLINE_API=false/ONLINE_API=true/ .env.example")
@@ -78,13 +101,30 @@ class Install(unittest.TestCase):
         cls.wait(lambda: "OK    CrowdSec is running" in cls.check())
 
     @classmethod
-    def host(cls, command):
-        return docker("exec", "-w", "/app", NAME, "sh", "-c", command)
+    def boot(cls, name, link):
+        """Start a Docker host."""
+        ipv4, ipv6 = ADDRESSES[name]
+        docker("create", "--privileged", "--name", name, "--network", NAME,
+               "--ip", ipv4, "--ip6", ipv6, "-w", "/app",
+               "-e", "DOCKER_TLS_CERTDIR=", "docker:29-dind")
+        docker("network", "connect", "--ip", link, LINK, name)
+        docker("start", name)
+        cls.wait(lambda: subprocess.run(["docker", "exec", name, "docker", "info"],
+                                        capture_output=True).returncode == 0)
+        cls.host("ip route add 198.18.79.0/24 via 198.18.78.3 &&"
+                 "ip -6 route add 2001:db8:79::/48 via 2001:db8:78::3", name)
 
     @classmethod
-    def works(cls, command):
-        return subprocess.run(["docker", "exec", "-w", "/app", NAME, "sh", "-c", command],
-                              capture_output=True).returncode == 0
+    def copy(cls, name, files):
+        """Copy these files, one per line, to /app on a host."""
+        packed = subprocess.run(["tar", "c", "-T", "-"], cwd=ROOT, check=True,
+                                input=files.encode(), capture_output=True).stdout
+        subprocess.run(["docker", "exec", "-i", name, "tar", "x", "-C", "/app"],
+                       input=packed, check=True)
+
+    @classmethod
+    def host(cls, command, name=NAME, **options):
+        return docker("exec", "-i", name, "sh", "-c", command, **options)
 
     @classmethod
     def check(cls):
@@ -92,8 +132,8 @@ class Install(unittest.TestCase):
 
     @classmethod
     def silo(cls, compose):
-        cls.host("cd /silo; [ ! -e docker-compose.yml ] || docker compose down")
-        docker("exec", "-i", NAME, "sh", "-c", "cat > /silo/docker-compose.yml", input=compose)
+        cls.host("mkdir -p /silo; cd /silo; [ ! -e docker-compose.yml ] || docker compose down")
+        cls.host("cat > /silo/docker-compose.yml", input=compose)
         cls.host("cd /silo && docker compose up -d")
 
     @classmethod
@@ -104,42 +144,50 @@ class Install(unittest.TestCase):
             time.sleep(2)
         raise RuntimeError(f"timed out, last check:\n{cls.check()}")
 
-    def visitor(self, address, command):
-        flag, host = ("--ip6", f"[{HOST6}]") if ":" in address else ("--ip", HOST4)
-        route = (f"ip route add {HOST4} via 198.18.79.3;"
-                 f"ip -6 route add {HOST6} via 2001:db8:79::3;")
+    def visitor(self, address, target, command):
+        name, port = target
+        ipv4, ipv6 = ADDRESSES[name]
+        flag, host = ("--ip6", f"[{ipv6}]") if ":" in address else ("--ip", ipv4)
+        route = "ip route add 198.18.78.0/24 via 198.18.79.3;" \
+                "ip -6 route add 2001:db8:78::/64 via 2001:db8:79::3;"
         return subprocess.run(["docker", "run", "--rm", "--cap-add", "NET_ADMIN",
                                "--network", VISITORS, flag, address,
-                               "-e", f"HOST={host}", "alpine:3.22", "sh", "-c", route + command],
-                              capture_output=True, text=True)
+                               "-e", f"URL=http://{host}:{port}", "alpine:3.22",
+                               "sh", "-c", route + command], capture_output=True, text=True)
 
-    def reaches(self, address, port=PUBLISHED):
-        return self.visitor(address, f"wget -q -T 3 -O /dev/null http://$HOST:{port}/").returncode == 0
+    def reaches(self, address, target=PUBLISHED):
+        return self.visitor(address, target, "wget -q -T 3 -O /dev/null $URL/").returncode == 0
 
-    def guess(self, address):
-        self.visitor(address, "for i in $(seq 12); do wget -q -T 3 -O /dev/null --post-data x"
-                              f" http://$HOST:{PUBLISHED}/api/v2/auth/login; done")
+    def guess(self, address, target=PUBLISHED):
+        self.visitor(address, target, "for i in $(seq 12); do wget -q -T 3 -O /dev/null"
+                                      " --post-data x $URL/api/v2/auth/login; done")
+
+    def unban(self, address):
+        self.host(f"docker compose exec -T crowdsec cscli decisions delete --ip {address}")
+
+    def assertBlocksGuessing(self, cases, *targets):
+        """Each case: guesses from, also blocked, not blocked. Guesses at the first target."""
+        for guesser, blocked, other in cases:
+            with self.subTest(guesser):
+                for target in targets:
+                    self.assertTrue(self.reaches(blocked, target), target)
+                self.guess(guesser, targets[0])
+                self.wait(lambda: not self.reaches(blocked, targets[0]))
+                for target in targets:
+                    self.assertFalse(self.reaches(guesser, target), target)
+                    self.assertFalse(self.reaches(blocked, target), target)
+                    self.assertTrue(self.reaches(other, target), target)
 
     def test_blocks_guessing(self):
         self.host("docker compose --profile enforce up -d --build")
         self.addCleanup(self.host, "docker compose --profile enforce rm -sf bouncer")
         self.wait(lambda: "OK    Blocking is on" in self.check())
-        cases = {  # guesses from, also blocked, not blocked
-            "IPv4": ("198.18.79.10", "198.18.79.10", "198.18.79.11"),
-            "IPv6": ("2001:db8:79:1::a", "2001:db8:79:1:ffff::b", "2001:db8:79:2::a"),
-        }
-        for name, (guesser, blocked, other) in cases.items():
-            with self.subTest(name):
-                for port in (PUBLISHED, DIRECT):
-                    self.assertTrue(self.reaches(blocked, port))
-                self.guess(guesser)
-                self.wait(lambda: not self.reaches(blocked))
-                for port in (PUBLISHED, DIRECT):
-                    self.assertFalse(self.reaches(guesser, port), port)
-                    self.assertFalse(self.reaches(blocked, port), port)
-                    self.assertTrue(self.reaches(other, port), port)
+        self.assertBlocksGuessing([
+            ("198.18.79.10", "198.18.79.10", "198.18.79.11"),
+            ("2001:db8:79:1::a", "2001:db8:79:1:ffff::b", "2001:db8:79:2::a"),
+        ], PUBLISHED, DIRECT)
         with self.subTest("unban"):
-            self.host("docker compose exec -T crowdsec cscli decisions delete --ip 198.18.79.10")
+            self.unban("198.18.79.10")
             self.wait(lambda: self.reaches("198.18.79.10"))
             self.assertFalse(self.reaches("2001:db8:79:1::a"))
         with self.subTest("stop blocking"):
@@ -154,6 +202,52 @@ class Install(unittest.TestCase):
         self.assertIn("NOTE  Silo's Docker network has no IPv6", self.check())
         self.guess("2001:db8:79:5::a")
         self.assertIn("WARN  Some sign-ins", self.check())
+
+    def test_proxy_blocks_guessing(self):
+        self.host("mkdir -p /web && cat > /web/docker-compose.yml", PROXY, input=NGINX + IPV6)
+        self.host("cd /web && docker compose up -d", PROXY)
+        self.wait(lambda: self.reaches("198.18.79.21", PROXIED))
+
+        # The README, on the Silo machine. Left out at first: allowlisting the proxy.
+        self.host(f"sed -i s/^LAPI_ADDRESS=.*/LAPI_ADDRESS={LINK_SILO}/ .env")
+        self.host("docker compose up -d")
+        self.wait(lambda: "OK    CrowdSec is running" in self.check())
+        self.assertIn(f"WARN  CrowdSec's API is open on {LINK_SILO}:8081", self.check())
+        key = self.host("docker compose exec -T crowdsec cscli bouncers add proxy -o raw").strip()
+        self.assertIn("FAIL  Bouncer 'proxy' has never connected", self.check())
+        # On the proxy
+        self.copy(PROXY, "bouncer\n")
+        self.host("cd bouncer && cp .env.example .env && chmod 600 .env &&"
+                  f"sed -i -e 's|^LAPI_ADDRESS=.*|LAPI_ADDRESS={LINK_SILO}|'"
+                  f" -e 's|^BOUNCER_KEY=.*|BOUNCER_KEY={key}|' .env &&"
+                  "docker compose up -d --build", PROXY)
+        self.wait(lambda: f"OK    Bouncer 'proxy' at {LINK_PROXY}" in self.check())
+
+        warning = f"WARN  The proxy's address, {LINK_PROXY}, could get banned"
+        self.assertIn(warning, self.check())
+        self.host(f"""sed -i '/192.0.2.1/a\\    - "{LINK_PROXY}"' crowdsec/parsers/silo-allowlist.yaml""")
+        self.host("docker compose restart crowdsec")
+        self.wait(lambda: f"OK    Bouncer 'proxy' at {LINK_PROXY}" in self.check())
+        self.assertNotIn(warning, self.check())
+
+        self.assertBlocksGuessing([
+            ("198.18.79.20", "198.18.79.20", "198.18.79.21"),
+            ("2001:db8:79:20::a", "2001:db8:79:20:ffff::b", "2001:db8:79:21::a"),
+        ], PROXIED)
+        with self.subTest("the proxy does the blocking"):
+            self.assertTrue(self.reaches("198.18.79.20", PUBLISHED))
+        with self.subTest("unban"):
+            self.unban("198.18.79.20")
+            self.wait(lambda: self.reaches("198.18.79.20", PROXIED))
+        with self.subTest("the Silo machine can block too"):
+            self.host("docker compose --profile enforce up -d --build")
+            self.addCleanup(self.host, "docker compose --profile enforce rm -sf bouncer")
+            self.wait(lambda: "OK    Blocking is on" in self.check())
+        with self.subTest("revoke the key"):
+            self.host("docker compose exec -T crowdsec cscli bouncers delete proxy")
+            self.host("docker compose restart crowdsec")
+            self.wait(lambda: "OK    Blocking is on" in self.check())
+            self.assertNotIn("Bouncer 'proxy'", self.check())
 
 
 if __name__ == "__main__":

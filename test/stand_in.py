@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""A stand-in for Silo that rejects every sign-in and logs it the way Silo does."""
+"""A stand-in for Silo that rejects every sign-in and logs it the way Silo does.
+
+It trusts every proxy, so the visitor can be named in X-Forwarded-For.
+"""
 import datetime
 import http.server
 import socket
@@ -24,7 +27,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         self.send_response(401)
         self.end_headers()
-        visitor = self.client_address[0].removeprefix("::ffff:")
+        visitor = self.headers.get("X-Forwarded-For") or self.client_address[0]
+        visitor = visitor.removeprefix("::ffff:")
         now = datetime.datetime.now(datetime.timezone.utc)
         print(line(CASES[0]._replace(ip=visitor), now), flush=True)
 
