@@ -23,7 +23,7 @@ services:
       BOUNCER_KEY_silo: ${BOUNCER_KEY:?run ./setup.sh first}
       DISABLE_ONLINE_API: ${DISABLE_ONLINE_API:-false}
     ports:
-      - "127.0.0.1:${LAPI_PORT:-8081}:8080"
+      - "${LAPI_ADDRESS:-127.0.0.1}:${LAPI_PORT:-8081}:8080"
     volumes:
       - ./crowdsec/acquis.yaml:/etc/crowdsec/acquis.d/silo.yaml:ro
       - ./crowdsec/parsers/silo-logs.yaml:/etc/crowdsec/parsers/s01-parse/silo-logs.yaml:ro
@@ -51,6 +51,7 @@ services:
     cap_add: [NET_ADMIN, NET_RAW]
     environment:
       BOUNCER_KEY: ${BOUNCER_KEY:?run ./setup.sh first}
+      LAPI_ADDRESS: ${LAPI_ADDRESS:-127.0.0.1}
       LAPI_PORT: ${LAPI_PORT:-8081}
 
 networks:

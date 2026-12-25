@@ -196,6 +196,18 @@ class Check(unittest.TestCase):
         self.wait(lambda: "FAIL  The bouncer is" in self.check()[1])
         self.assertCheck(1)
 
+    def test_proxy_bouncer(self):
+        def cscli(*args):
+            return self.compose("exec", "-T", "crowdsec", "cscli", *args)
+        self.silo(sign_in())
+        key = cscli("bouncers", "add", "proxy", "-o", "raw").strip()
+        self.addCleanup(cscli, "bouncers", "delete", "proxy")
+        self.assertCheck(1, "FAIL  Bouncer 'proxy' has never connected")
+        self.compose("exec", "-T", "crowdsec", "wget", "-qO", "/dev/null", "--header",
+                     f"X-Api-Key: {key}", "http://127.0.0.1:8080/v1/decisions")
+        self.assertCheck(0, "OK    Bouncer 'proxy' at 127.0.0.1", "NOTE  Blocking is off")
+        self.assertNotIn("can't stop visitors", self.check()[1])
+
     def visit(self, address):
         """Can a visitor with this address reach the machine the bouncer protects?"""
         flag, target = ("--ip6", "2001:db8:77::2") if ":" in address else ("--ip", "198.18.77.2")

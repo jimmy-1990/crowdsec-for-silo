@@ -34,8 +34,8 @@ It checks that CrowdSec is reading the right container, that it understands Silo
 sign-in lines, that Silo sees [visitors' real addresses](#real-addresses), and that the
 bouncer is connected if blocking is on.
 
-Then turn on blocking, unless people reach Silo through a reverse proxy on another
-machine or a tunnel. [Blocking here can't stop those](#know-before-you-use-it).
+Then turn on blocking. If people reach Silo through a reverse proxy on another machine,
+[block there instead](#block-at-a-reverse-proxy).
 
 ```sh
 docker compose --profile enforce up -d --build
@@ -64,6 +64,45 @@ Cron only tells you if it can send mail. Otherwise, run it from a monitoring too
 
 In Silo's log settings, keep the level at info or debug, and keep `apiv2` and
 `apiv2 request` off the quiet list. Either setting can hide the lines this depends on.
+
+## Block at a reverse proxy
+
+If people reach Silo through a reverse proxy on another machine, the Silo machine's
+firewall only sees the proxy, so the ban has to happen on the proxy. CrowdSec stays next to Silo, and only the
+bouncer runs on the proxy, which needs Linux and Docker with the Compose plugin.
+
+The two machines need a private network between them, such as your LAN or a VPN. The
+connection between them isn't encrypted, so never run it over the open internet.
+
+Silo's trusted proxies setting must include the proxy. Without it, Silo logs the proxy's
+address for everyone, and guessing isn't detected.
+
+On the Silo machine:
+
+1. Add the proxy's address to `crowdsec/parsers/silo-allowlist.yaml`. A ban on the proxy
+   itself would cut off everyone.
+2. In `.env`, set `LAPI_ADDRESS` to this machine's own address on the private network,
+   then run `docker compose up -d`. If `LAPI_ADDRESS` isn't in there yet, add it.
+3. Make a key for the proxy: `docker compose exec crowdsec cscli bouncers add proxy`
+
+Copy the `bouncer` folder to the proxy. In that folder:
+
+```sh
+cp .env.example .env
+chmod 600 .env                  # then fill in the address and the key
+docker compose up -d --build
+```
+
+Back on the Silo machine, `./check.sh` shows whether the proxy's bouncer is connected.
+
+For more than one proxy, give each its own name and key. To revoke a key, run
+`docker compose exec crowdsec cscli bouncers delete proxy`, and stop the bouncer on the
+proxy with `docker compose down`.
+
+If `LAPI_ADDRESS` belongs to a VPN, the VPN has to be up before Docker starts.
+
+If visitors come through Cloudflare's proxy or a tunnel, the proxy's firewall doesn't see
+their addresses either, so this can't block them.
 
 ## What gets banned
 
@@ -103,11 +142,11 @@ need this if your server has no public IPv6 address, or your router blocks incom
 
 ## Know before you use it
 
-- **Behind a reverse proxy on another machine, or a tunnel such as Cloudflare Tunnel,
-  detection works but blocking here doesn't.** Silo logs the visitor's real address if
-  its trusted proxies are set up, but this machine's firewall only sees the proxy
-  connecting. Block at the proxy instead.
-- A ban blocks the address from every service on the host, not only Silo.
+- **Blocking only works on the machine that visitors connect to.** Behind a reverse proxy
+  on another machine, [block there](#block-at-a-reverse-proxy). Behind a tunnel such as
+  Cloudflare Tunnel, guessing is detected but can't be blocked with this.
+- A ban blocks the address from every service on the machine that blocks it, not only
+  Silo. On a reverse proxy, that includes your other sites.
 - Range bans you add yourself don't fully work. The bouncer
   [can't block ranges](https://github.com/crowdsecurity/cs-firewall-bouncer/issues/396)
   and only blocks the first address, or the first `/64` for IPv6. The bans from the
@@ -134,13 +173,14 @@ need this if your server has no public IPv6 address, or your router blocks incom
   host next to a stand-in for Silo, then guessing from outside over IPv4 and IPv6. The
   guesser gets blocked, on Docker's published ports and on the host's own, while others
   still get through. Unbanning and stopping the bouncer let them back in.
+- Blocking at a reverse proxy on another machine, tested the same way with nginx.
 - Blocking and unblocking a real Silo server's published port over IPv4, by hand.
 - Not tested: IPv6 on a real Silo server, arm64, and JSON logs from a real server.
 
 Run the tests yourself with `python3 test/setup_test.py`, `python3 test/run.py`,
 `python3 test/check_test.py` and `python3 test/install_test.py`. They need Python 3.9 or
 newer, and all but the first need Docker. They use temporary containers and leave
-your firewall's own rules alone. The install test runs a privileged container.
+your firewall's own rules alone. The install test runs privileged containers.
 The sign-in cases are in `test/lines.py`.
 
 ## Licenses
