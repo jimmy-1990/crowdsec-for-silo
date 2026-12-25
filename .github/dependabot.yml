@@ -1,0 +1,16 @@
+version: 2
+updates:
+  # CrowdSec and the socket proxy
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: weekly
+  # Alpine base image. The bouncer's own version and checksums are updated by hand.
+  - package-ecosystem: docker
+    directory: /bouncer
+    schedule:
+      interval: weekly
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
