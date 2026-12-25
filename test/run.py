@@ -2,16 +2,19 @@
 """Replay the lines from lines.py through CrowdSec and check who gets banned.
 
 Needs Docker and internet access. Uses the CrowdSec version, parsers and rule files
-named in docker-compose.yml, in a temporary container that blocks nothing.
+named in docker-compose.yml, in a temporary container that blocks nothing. The
+allowlist is a fresh one from setup.sh, not the one you use.
 """
 import json
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
-from lines import CASES, replay_log
+from lines import ALLOW, CASES, replay_log
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -23,20 +26,32 @@ def docker(*args, **kwargs):
     return done.stdout
 
 
-def start():
+def make_allowlist(folder):
+    (folder / "crowdsec/parsers").mkdir(parents=True)
+    for name in ("setup.sh", ".env.example"):
+        shutil.copy(ROOT / name, folder)
+    args = [arg for address in ALLOW for arg in ("--allow", address)]
+    subprocess.run([folder / "setup.sh", "--no-input", "--container", "test", *args],
+                   check=True, stdout=subprocess.DEVNULL)
+
+
+def start(folder):
     compose = (ROOT / "docker-compose.yml").read_text()
     image = re.search(r"image: (crowdsecurity/crowdsec:\S+)", compose).group(1)
     parsers = re.search(r'PARSERS: "(.+)"', compose).group(1)
     mounts = re.findall(r"- \./(crowdsec/(?:parsers|scenarios)/\S+)", compose)
-    if not mounts:
+    allowlist = re.search(r"source: \./(\S+)\n\s+target: (\S+)", compose)
+    if not mounts or not allowlist:
         raise RuntimeError("no rule files found in docker-compose.yml")
+    make_allowlist(folder)
     args = ["-e", f"PARSERS={parsers}", "-e", "DISABLE_ONLINE_API=true",
             "-e", "CROWDSEC_BYPASS_DB_VOLUME_CHECK=TRUE"]
     for mount in mounts:
         if not (ROOT / mount.split(":")[0]).is_file():
             raise RuntimeError(f"missing rule file: {mount.split(':')[0]}")
         args += ["-v", f"{ROOT}/{mount}"]
-    print(f"{image}, {len(mounts)} rule files", flush=True)
+    args += ["-v", f"{folder / allowlist.group(1)}:{allowlist.group(2)}:ro"]
+    print(f"{image}, {len(mounts) + 1} rule files", flush=True)
     return docker("run", "-d", *args, image).strip()
 
 
@@ -84,7 +99,12 @@ def check(rules, banned):
 
 
 def main():
-    container = start()
+    with tempfile.TemporaryDirectory() as folder:
+        return test(pathlib.Path(folder))
+
+
+def test(folder):
+    container = start(folder)
     try:
         wait_ready(container)
         return 0 if check(*replay(container)) else 1

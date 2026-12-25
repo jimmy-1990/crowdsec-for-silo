@@ -18,7 +18,7 @@ services:
     restart: unless-stopped
     depends_on: [socket-proxy]
     environment:
-      SILO_CONTAINER: ${SILO_CONTAINER:-silo-stack-silo-1}
+      SILO_CONTAINER: ${SILO_CONTAINER:?run ./setup.sh or set it in .env}
       PARSERS: "crowdsecurity/dateparse-enrich crowdsecurity/whitelists"
       BOUNCER_KEY_silo: ${BOUNCER_KEY:?run ./setup.sh first}
       DISABLE_ONLINE_API: ${DISABLE_ONLINE_API:-false}
@@ -27,7 +27,13 @@ services:
     volumes:
       - ./crowdsec/acquis.yaml:/etc/crowdsec/acquis.d/silo.yaml:ro
       - ./crowdsec/parsers/silo-logs.yaml:/etc/crowdsec/parsers/s01-parse/silo-logs.yaml:ro
-      - ./crowdsec/parsers/silo-allowlist.yaml:/etc/crowdsec/parsers/s02-enrich/silo-allowlist.yaml:ro
+      # Written by setup.sh. Without it, stop with an error instead of mounting an empty folder.
+      - type: bind
+        source: ./crowdsec/parsers/silo-allowlist.yaml
+        target: /etc/crowdsec/parsers/s02-enrich/silo-allowlist.yaml
+        read_only: true
+        bind:
+          create_host_path: false
       - ./crowdsec/scenarios/silo-bf.yaml:/etc/crowdsec/scenarios/silo-bf.yaml:ro
       - ./crowdsec/scenarios/silo-slow-bf.yaml:/etc/crowdsec/scenarios/silo-slow-bf.yaml:ro
       - crowdsec-config:/etc/crowdsec

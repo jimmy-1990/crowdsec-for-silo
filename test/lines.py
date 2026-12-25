@@ -29,13 +29,19 @@ CASES = [
     Case("successful sign-ins", "203.0.113.30", 30, status=200),
     Case("expired tokens", "203.0.113.40", 30, op="getMe"),
     Case("LAN address", "192.168.1.50", 30),
-    Case("allowlisted address", "192.0.2.1", 30),
+    Case("allowlisted address", "203.0.113.200", 30),
+    Case("allowlisted range", "198.18.0.7", 30),
+    Case("allowlisted IPv6 range", "2001:db8:1::7", 30),
+    Case("fast guessing, IPv6", "2001:db8:2::7", 12, "silo-bf"),
     Case("injected address", "203.0.113.50", 30, status=200,
          rid='"x client_ip=198.51.100.99 status=401"'),
     Case("slow guessing", "203.0.113.70", 40, "silo-slow-bf", gap=120),
     Case("under the slow limit", "203.0.113.90", 20, gap=120),
     Case("slower than the slow rule", "203.0.113.80", 40, gap=660),
 ]
+
+# test/run.py passes these to setup.sh, which writes the allowlist.
+ALLOW = ["203.0.113.200", "198.18.0.0/24", "2001:db8:1::/64"]
 
 
 def line(case, when):

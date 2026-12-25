@@ -4,6 +4,10 @@ Runs [CrowdSec](https://www.crowdsec.net) next to a [Silo](https://siloserver.or
 server in Docker. It reads Silo's log, spots password guessing, and can block the
 address at the host firewall.
 
+Silo already limits how fast anyone can try to sign in, and locks a username for 15
+minutes after 10 different wrong passwords. This adds blocking the address itself, so
+it can't move on to other usernames or services.
+
 Unofficial. Not affiliated with or endorsed by CrowdSec or Silo Media L.L.C.
 
 ## Install
@@ -12,10 +16,13 @@ You need Linux, Docker with the Compose plugin, and Silo running in Docker on th
 same machine.
 
 ```sh
-./setup.sh                  # writes .env with a random key
-nano .env                   # set SILO_CONTAINER to your container's name
+./setup.sh                  # finds Silo, asks which address to never ban
 docker compose up -d        # detect only, blocks nothing
 ```
+
+Give `setup.sh` your home's public address when it asks, so you can't lock yourself
+out. It writes `.env` and `crowdsec/parsers/silo-allowlist.yaml`, and never overwrites
+them. `./setup.sh --help` lists options for running it without questions.
 
 Sign in to Silo with a wrong password, then check that lines are being parsed:
 
@@ -24,13 +31,14 @@ docker compose exec crowdsec cscli metrics show acquisition parsers
 docker compose exec crowdsec cscli alerts list
 ```
 
-Before you turn on blocking, add your own public address to
-`crowdsec/parsers/silo-allowlist.yaml` and run `docker compose restart crowdsec`.
-Then:
+Then turn on blocking:
 
 ```sh
 docker compose --profile enforce up -d --build
 ```
+
+Never ban another address: add it to `crowdsec/parsers/silo-allowlist.yaml`, then run
+`docker compose restart crowdsec`
 
 Unban someone: `docker compose exec crowdsec cscli decisions delete --ip 203.0.113.10`
 
@@ -67,17 +75,17 @@ With the online API on, CrowdSec's community blocklist is blocked too.
 ## Tested
 
 - Synthetic log lines, on every push to `main` and every pull request: fast
-  guessing (text and JSON logs) and slow guessing get banned. Staying under either
+  guessing (text and JSON logs, IPv4 and IPv6) and slow guessing get banned. Staying under either
   limit, successful sign-ins, expired tokens, LAN and allowlisted addresses, and an
-  injected address do not.
+  injected address do not. `setup.sh` is tested there too.
 - About 74,000 real Silo request lines: the text pattern matched every one.
 - Blocking and unblocking on the input and forward paths, over IPv4, in isolated
   containers.
 - Not tested: IPv6 blocking, arm64, and JSON logs from a real server.
 
-Run the synthetic tests yourself with `python3 test/run.py`. It needs Docker and
-Python 3.9 or newer, uses a temporary container and blocks nothing. The cases are in
-`test/lines.py`.
+Run the tests yourself with `python3 test/setup_test.py` and `python3 test/run.py`.
+They need Python 3.9 or newer. The second also needs Docker, uses a temporary container
+and blocks nothing. Its cases are in `test/lines.py`.
 
 ## Licenses
 
