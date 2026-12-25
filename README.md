@@ -137,11 +137,14 @@ said no before, or ever change `LAPI_ADDRESS`, run `./setup.sh --plugin`.
 
 Then in Silo:
 
-1. Download `plugin-linux-amd64` from the
-   [latest release](https://github.com/jimmy-1990/crowdsec-for-silo/releases/latest), or
-   `plugin-linux-arm64` for ARM.
-2. In the admin area, open Plugins, then Catalog. Under "Install from a file", choose the
-   file and upload it. Silo calls it unverified because it isn't in Silo's catalog.
+1. In the admin area, open Plugins, then Catalog. Under "Repositories", choose "Add
+   repository", enter `crowdsec-for-silo` as the name and this as the address:
+
+   ```
+   https://github.com/jimmy-1990/crowdsec-for-silo/releases/latest/download/catalog.json
+   ```
+2. "CrowdSec status" now shows under "Other sources". Install it. Silo calls it an external
+   source because it isn't in Silo's own catalog.
 3. Open the plugin and enter the address and the key.
    Choose "Check connection" before you save: Silo saves settings that don't work, too.
 
@@ -153,8 +156,12 @@ The page is in the admin menu, under "Plugin apps".
 - The key can read the ban list, but can't change it.
 - Like any Silo plugin, it runs with the same access as Silo itself.
 
-To update it, upload the file from the new release. To remove it, uninstall it in Silo, then
-delete its key: `docker compose exec crowdsec cscli bouncers delete silo-plugin`
+Silo checks for a new version once a day and installs it. To be asked first, change "Update
+automatically" on the plugin's page. If you installed the plugin by uploading its file, it
+doesn't update: uninstall it, then follow the steps above. That clears its settings.
+
+To remove it, uninstall it in Silo, then delete its key:
+`docker compose exec crowdsec cscli bouncers delete silo-plugin`
 
 ## What gets banned
 
