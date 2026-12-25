@@ -66,16 +66,18 @@ With the online API on, CrowdSec's community blocklist is blocked too.
 
 ## Tested
 
-- Synthetic log lines: both text and JSON formats ban a guessing address. Nine
-  failures, successful sign-ins, expired tokens, LAN addresses and an injected
-  address do not.
+- Synthetic log lines, on every push to `main` and every pull request: fast
+  guessing (text and JSON logs) and slow guessing get banned. Staying under either
+  limit, successful sign-ins, expired tokens, LAN and allowlisted addresses, and an
+  injected address do not.
 - About 74,000 real Silo request lines: the text pattern matched every one.
 - Blocking and unblocking on the input and forward paths, over IPv4, in isolated
   containers.
-- Not tested: the slow rule reaching its limit, IPv6 blocking, arm64, and JSON logs
-  from a real server.
+- Not tested: IPv6 blocking, arm64, and JSON logs from a real server.
 
-`test/lines.py` prints the synthetic lines.
+Run the synthetic tests yourself with `python3 test/run.py`. It needs Docker and
+Python 3.9 or newer, uses a temporary container and blocks nothing. The cases are in
+`test/lines.py`.
 
 ## Licenses
 
