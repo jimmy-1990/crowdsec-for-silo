@@ -10,7 +10,7 @@ block the address at the host firewall.
   host's own, over IPv4 and IPv6.
 - **Blocking at a reverse proxy** on another machine, with a separate key for each proxy.
 - **A Silo plugin**, optional, that shows the current bans on an admin page.
-  `setup.sh` gets everything ready for it.
+  `setup.sh` gets everything ready for it, and Silo keeps it up to date.
 - **`setup.sh`** finds the Silo container and asks which address to never ban.
 - **`check.sh`** finds a broken setup, sign-in lines it can't read, visitors whose real
   address is hidden, and proxies that aren't connected. It can run from cron.

@@ -1,5 +1,6 @@
 VERSION := $(shell sed -n 's/^  "version": "\(.*\)",/\1/p' manifest.json)
 PLATFORMS := linux-amd64 linux-arm64
+DOWNLOADS := https://github.com/jimmy-1990/crowdsec-for-silo/releases/download/v$(VERSION)
 
 .PHONY: test e2e build
 test:
@@ -17,3 +18,4 @@ build:
 	done
 	./licenses.sh > dist/THIRD_PARTY_LICENSES.txt
 	cd dist && sha256sum plugin-* > checksums.txt
+	go run ./catalog manifest.json dist/checksums.txt $(DOWNLOADS) > dist/catalog.json
