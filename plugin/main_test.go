@@ -13,9 +13,9 @@ import (
 
 const testKey = "k3y-that-must-not-leak"
 
-func config(t *testing.T, url, key string) []*pluginv1.ConfigEntry {
+func config(t *testing.T, code string) []*pluginv1.ConfigEntry {
 	t.Helper()
-	value, err := structpb.NewStruct(map[string]any{"url": url, "api_key": key})
+	value, err := structpb.NewStruct(map[string]any{"code": code})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +48,7 @@ func statusPage(t *testing.T, status int, body string) string {
 	}))
 	defer api.Close()
 	s := &server{}
-	if err := s.configure(t.Context(), config(t, api.URL+"/", testKey)); err != nil {
+	if err := s.configure(t.Context(), config(t, api.URL+"#"+testKey)); err != nil {
 		t.Fatal(err)
 	}
 	resp := get(t, s, "/status", "admin")
@@ -57,7 +57,7 @@ func statusPage(t *testing.T, status int, body string) string {
 	}
 	page := string(resp.GetBody())
 	if strings.Contains(page, testKey) {
-		t.Error("the page contains the API key")
+		t.Error("the page contains the key")
 	}
 	return page
 }
@@ -101,7 +101,7 @@ func TestShowsProblems(t *testing.T) {
 		status     int
 		body, want string
 	}{
-		"bad key":        {403, `{"message":"access forbidden"}`, "rejected the API key"},
+		"bad key":        {403, `{"message":"access forbidden"}`, "rejected the connection code"},
 		"not CrowdSec":   {200, "<html>router</html>", "answer like CrowdSec"},
 		"wrong shape":    {200, `{"a":1}`, "answer like CrowdSec"},
 		"broken":         {500, "", "HTTP status 500"},
@@ -144,31 +144,41 @@ func TestAdminsOnly(t *testing.T) {
 func TestSettingsCheck(t *testing.T) {
 	closed := httptest.NewServer(nil)
 	closed.Close()
-	check := func(url, key string, beforeSave bool) *pluginv1.TestConfigurationResponse {
+	check := func(code string, beforeSave bool) *pluginv1.TestConfigurationResponse {
 		resp, err := (&server{}).TestConfiguration(t.Context(), &pluginv1.TestConfigurationRequest{
-			Config: config(t, url, key), EditedKey: configKey, BeforeSave: beforeSave,
+			Config: config(t, code), EditedKey: configKey, BeforeSave: beforeSave,
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return resp
 	}
-	for _, url := range []string{"", "192.168.1.10:8081", "ftp://a", "http://", "http://user:pass@a", "http://a/?b=c", "http://a b"} {
-		if resp := check(url, testKey, true); resp.GetOk() || resp.GetFieldErrors()["url"] == "" || !strings.Contains(resp.GetMessage(), "http://172") {
-			t.Errorf("accepted the address %q", url)
+	for _, code := range []string{testKey, "http://a", "http://a#", "192.168.1.10:8081#" + testKey, "ftp://a#" + testKey,
+		"http://#" + testKey, "http://user:pass@a#" + testKey, "http://a/?b=c#" + testKey, "http://a b#" + testKey, "http://a#b c"} {
+		resp := check(code, true)
+		if resp.GetOk() || resp.GetFieldErrors()["code"] == "" || !strings.Contains(resp.GetMessage(), "whole connection code") {
+			t.Errorf("accepted %q", code)
+		}
+		if strings.Contains(resp.String(), testKey) {
+			t.Errorf("the message for %q contains the key", code)
 		}
 	}
-	if resp := check(closed.URL, "", true); resp.GetOk() || resp.GetFieldErrors()["api_key"] == "" {
-		t.Error("accepted an empty key")
-	}
-	if resp := check(closed.URL, testKey, true); resp.GetOk() || !strings.Contains(resp.GetMessage(), "Can't connect") {
+	if resp := check(" "+closed.URL+"#"+testKey+"\n", true); resp.GetOk() || !strings.Contains(resp.GetMessage(), "Can't connect") {
 		t.Errorf("unreachable: %v", resp)
 	}
-	if !check("", "", true).GetOk() {
+	if !check("", true).GetOk() {
 		t.Error("the settings can't be removed")
 	}
-	if check("", "", false).GetOk() {
+	if check("", false).GetOk() {
 		t.Error("empty settings passed the check")
+	}
+}
+
+// CrowdSec's own keys can contain all of these.
+func TestReadsCode(t *testing.T) {
+	got, err := parseCode("http://172.17.0.1:8081#a+b/c%20d=")
+	if err != nil || got.key != "a+b/c%20d=" || got.url.String() != "http://172.17.0.1:8081" {
+		t.Errorf("got %v, %v", got, err)
 	}
 }
 

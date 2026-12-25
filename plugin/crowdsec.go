@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 )
 
 const (
@@ -27,11 +28,13 @@ var httpClient = &http.Client{
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 }
 
-var errKeyRejected = errors.New("CrowdSec rejected the API key. To get a new one, run this in the crowdsec-for-silo folder, then ./setup.sh --plugin: docker compose exec crowdsec cscli bouncers delete silo-plugin")
+var errKeyRejected = errors.New("CrowdSec rejected the connection code. To get a new one, run ./setup.sh --plugin in the crowdsec-for-silo folder")
 
+// settings come from the connection code that setup.sh prints, such as
+// http://172.17.0.1:8081#key.
 type settings struct {
-	URL    string
-	APIKey string
+	url *url.URL
+	key string
 }
 
 type ban struct {
@@ -41,30 +44,28 @@ type ban struct {
 	Left    time.Duration
 }
 
-// parseURL returns the address to use, or an error that tells the admin what to change.
-func parseURL(raw string) (*url.URL, error) {
-	u, err := url.Parse(strings.TrimSpace(raw))
+var errBadCode = errors.New("That isn't a whole connection code. Copy all of it from ./setup.sh --plugin. It starts with http:// and has a # in it")
+
+func parseCode(code string) (settings, error) {
+	address, key, _ := strings.Cut(strings.TrimSpace(code), "#")
+	u, err := url.Parse(address)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" ||
-		u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return nil, errors.New("Enter an address such as http://172.17.0.1:8081")
+		u.User != nil || u.RawQuery != "" || key == "" || strings.ContainsFunc(key, unicode.IsSpace) {
+		return settings{}, errBadCode // not err, which can contain the key
 	}
-	return u, nil
+	return settings{u, key}, nil
 }
 
 // bans asks CrowdSec for the bans it made itself and the ones an admin added.
 // Community blocklists hold thousands of addresses, so those are left out.
 func (s settings) bans(ctx context.Context) ([]ban, error) {
-	u, err := parseURL(s.URL)
-	if err != nil {
-		return nil, err
-	}
-	u = u.JoinPath("v1", "decisions")
+	u := s.url.JoinPath("v1", "decisions")
 	u.RawQuery = "type=ban&origins=crowdsec,cscli"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
-		return nil, errors.New("Enter an address such as http://172.17.0.1:8081")
+		return nil, errBadCode
 	}
-	req.Header.Set("X-Api-Key", s.APIKey)
+	req.Header.Set("X-Api-Key", s.key)
 	req.Header.Set("User-Agent", "crowdsec-for-silo-plugin/"+cmp.Or(version, "dev"))
 	resp, err := httpClient.Do(req)
 	if err != nil {
@@ -93,7 +94,7 @@ func (s settings) bans(ctx context.Context) ([]ban, error) {
 		Value    string `json:"value"`
 	}
 	if err := json.Unmarshal(body, &decisions); err != nil {
-		return nil, fmt.Errorf("%s didn't answer like CrowdSec's API. Check the address", u.Host)
+		return nil, fmt.Errorf("%s didn't answer like CrowdSec's API. For a new connection code, run ./setup.sh --plugin in the crowdsec-for-silo folder", u.Host)
 	}
 	bans := []ban{}
 	for _, d := range decisions {
@@ -114,7 +115,7 @@ func (s settings) bans(ctx context.Context) ([]ban, error) {
 func unreachable(u *url.URL, err error) error {
 	var netErr interface{ Timeout() bool }
 	if errors.As(err, &netErr) && netErr.Timeout() {
-		return fmt.Errorf("No answer from %s. Check the address, and that a firewall isn't in the way", u.Host)
+		return fmt.Errorf("No answer from %s. A firewall may be in the way. To find out, run ./setup.sh --plugin in the crowdsec-for-silo folder", u.Host)
 	}
 	var urlErr *url.Error
 	if errors.As(err, &urlErr) {

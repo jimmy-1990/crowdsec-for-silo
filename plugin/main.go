@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	_ "embed"
+	"errors"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -25,25 +26,21 @@ var manifestJSON []byte
 type server struct {
 	pluginv1.UnimplementedHttpRoutesServer
 	pluginv1.UnimplementedConfigurationChecksServer
-	settings atomic.Pointer[settings]
+	code atomic.Pointer[string]
 }
 
-func readSettings(entries []*pluginv1.ConfigEntry) settings {
+func readCode(entries []*pluginv1.ConfigEntry) string {
 	for _, entry := range entries {
 		if entry.GetKey() == configKey {
-			fields := entry.GetValue().GetFields()
-			return settings{
-				URL:    strings.TrimSpace(fields["url"].GetStringValue()),
-				APIKey: strings.TrimSpace(fields["api_key"].GetStringValue()),
-			}
+			return strings.TrimSpace(entry.GetValue().GetFields()["code"].GetStringValue())
 		}
 	}
-	return settings{}
+	return ""
 }
 
 func (s *server) configure(_ context.Context, entries []*pluginv1.ConfigEntry) error {
-	saved := readSettings(entries)
-	s.settings.Store(&saved)
+	code := readCode(entries)
+	s.code.Store(&code)
 	return nil
 }
 
@@ -56,9 +53,9 @@ func (s *server) Handle(ctx context.Context, req *pluginv1.HandleHTTPRequest) (*
 		return respond(http.StatusNotFound, "text/plain; charset=utf-8", []byte("Not found.\n")), nil
 	}
 	var p page
-	if saved := s.settings.Load(); saved != nil && saved.URL != "" && saved.APIKey != "" {
+	if code := s.code.Load(); code != nil && *code != "" {
 		p.Configured = true
-		bans, err := saved.bans(ctx)
+		bans, err := bansFor(ctx, *code)
 		if err != nil {
 			p.Problem = err.Error()
 		}
@@ -71,6 +68,14 @@ func (s *server) Handle(ctx context.Context, req *pluginv1.HandleHTTPRequest) (*
 	return respond(http.StatusOK, "text/html; charset=utf-8", body), nil
 }
 
+func bansFor(ctx context.Context, code string) ([]ban, error) {
+	s, err := parseCode(code)
+	if err != nil {
+		return nil, err
+	}
+	return s.bans(ctx)
+}
+
 func respond(status int32, contentType string, body []byte) *pluginv1.HandleHTTPResponse {
 	return &pluginv1.HandleHTTPResponse{
 		StatusCode: status,
@@ -81,26 +86,16 @@ func respond(status int32, contentType string, body []byte) *pluginv1.HandleHTTP
 
 // TestConfiguration tries the settings before Silo saves them.
 func (s *server) TestConfiguration(ctx context.Context, req *pluginv1.TestConfigurationRequest) (*pluginv1.TestConfigurationResponse, error) {
-	entered := readSettings(req.GetConfig())
-	if entered == (settings{}) && req.GetBeforeSave() {
+	code := readCode(req.GetConfig())
+	if code == "" && req.GetBeforeSave() {
 		return &pluginv1.TestConfigurationResponse{Ok: true}, nil // The admin is removing the settings.
 	}
-	// Older Silo versions show only the message, not the errors at each field.
-	wrong := map[string]string{}
-	var message []string
-	if _, err := parseURL(entered.URL); err != nil {
-		wrong["url"] = err.Error()
-		message = append(message, err.Error()+".")
-	}
-	if entered.APIKey == "" {
-		wrong["api_key"] = "Enter the API key"
-		message = append(message, "Enter the API key. After changing the address, Silo needs it again.")
-	}
-	if len(wrong) > 0 {
-		return &pluginv1.TestConfigurationResponse{Message: strings.Join(message, " "), FieldErrors: wrong}, nil
-	}
-	if _, err := entered.bans(ctx); err != nil {
-		return &pluginv1.TestConfigurationResponse{Message: err.Error() + "."}, nil
+	if _, err := bansFor(ctx, code); err != nil {
+		resp := &pluginv1.TestConfigurationResponse{Message: err.Error() + "."}
+		if errors.Is(err, errBadCode) {
+			resp.FieldErrors = map[string]string{"code": err.Error()}
+		}
+		return resp, nil
 	}
 	return &pluginv1.TestConfigurationResponse{Ok: true}, nil
 }
