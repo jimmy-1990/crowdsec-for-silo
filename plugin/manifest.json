@@ -8,7 +8,7 @@
     "display_name": "CrowdSec status",
     "summary": "See which addresses CrowdSec has banned for guessing passwords.",
     "description_markdown": "Adds an admin page that shows whether CrowdSec is answering and which addresses it has banned, why, and for how long. It only reads. It needs [crowdsec-for-silo](https://github.com/jimmy-1990/crowdsec-for-silo), which does the detecting and the blocking.\n\nThe plugin connects only to the CrowdSec address you enter. Unofficial: not affiliated with or endorsed by CrowdSec or Silo Media L.L.C.",
-    "setup_markdown": "1. Set up [crowdsec-for-silo](https://github.com/jimmy-1990/crowdsec-for-silo) on the machine that runs Silo.\n2. In its `.env`, set `LAPI_ADDRESS` to that machine's own private address, such as `192.168.1.10`. Then run `docker compose up -d`.\n3. Make a key: `docker compose exec crowdsec cscli bouncers add silo-plugin`\n4. Enter `http://192.168.1.10:8081`, with your address, and the key in the settings on this page.",
+    "setup_markdown": "1. Set up [crowdsec-for-silo](https://github.com/jimmy-1990/crowdsec-for-silo) on the machine that runs Silo, and say yes to the plugin. If you set it up before, run `./setup.sh --plugin` in its folder.\n2. Enter the address and key it prints in the settings on this page.",
     "homepage_url": "https://github.com/jimmy-1990/crowdsec-for-silo",
     "source_url": "https://github.com/jimmy-1990/crowdsec-for-silo/tree/main/plugin",
     "support_url": "https://github.com/jimmy-1990/crowdsec-for-silo/issues",
@@ -55,15 +55,15 @@
             "key": "url",
             "label": "Address",
             "control": "ADMIN_FORM_CONTROL_TEXT",
-            "placeholder": "http://192.168.1.10:8081",
-            "description": "LAPI_ADDRESS and LAPI_PORT from crowdsec-for-silo's .env. 127.0.0.1 doesn't work when Silo runs in Docker."
+            "placeholder": "http://172.17.0.1:8081",
+            "description": "Printed by crowdsec-for-silo's setup.sh."
           },
           {
             "key": "api_key",
             "label": "API key",
             "control": "ADMIN_FORM_CONTROL_PASSWORD",
             "secret": true,
-            "description": "Made with: docker compose exec crowdsec cscli bouncers add silo-plugin"
+            "description": "Printed by crowdsec-for-silo's setup.sh."
           }
         ]
       }

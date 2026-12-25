@@ -99,10 +99,10 @@ func TestAgainstCrowdSec(t *testing.T) {
 	}
 	mustContain(t, show(), "Nobody is banned right now")
 
-	cscli("decisions", "add", "--ip", "203.0.113.10", "--reason", "local/silo-bf")
+	cscli("decisions", "add", "--ip", "203.0.113.10", "--reason", "local/silo-bf", "--duration", "90m30s")
 	cscli("decisions", "add", "--range", "2001:db8::/64", "--reason", "testing")
-	mustContain(t, show(), "Banned now: 2", "<td>203.0.113.10</td><td>Password guessing", "<td>2001:db8::/64</td><td>testing",
-		"3 h 59 min")
+	mustContain(t, show(), "Banned now: 2", "<td>203.0.113.10</td><td>Password guessing", "<td>1 h 30 min</td>",
+		"<td>2001:db8::/64</td><td>testing")
 
 	// The commands that the page gives for unbanning.
 	cscli("decisions", "delete", "--ip", "203.0.113.10")

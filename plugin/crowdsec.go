@@ -27,7 +27,7 @@ var httpClient = &http.Client{
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 }
 
-var errKeyRejected = errors.New("CrowdSec rejected the API key. Make a new one with: docker compose exec crowdsec cscli bouncers add silo-plugin")
+var errKeyRejected = errors.New("CrowdSec rejected the API key. To get a new one, run this in the crowdsec-for-silo folder, then ./setup.sh --plugin: docker compose exec crowdsec cscli bouncers delete silo-plugin")
 
 type settings struct {
 	URL    string
@@ -46,7 +46,7 @@ func parseURL(raw string) (*url.URL, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" ||
 		u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return nil, errors.New("Enter an address such as http://192.168.1.10:8081")
+		return nil, errors.New("Enter an address such as http://172.17.0.1:8081")
 	}
 	return u, nil
 }
@@ -62,7 +62,7 @@ func (s settings) bans(ctx context.Context) ([]ban, error) {
 	u.RawQuery = "type=ban&origins=crowdsec,cscli"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
-		return nil, errors.New("Enter an address such as http://192.168.1.10:8081")
+		return nil, errors.New("Enter an address such as http://172.17.0.1:8081")
 	}
 	req.Header.Set("X-Api-Key", s.APIKey)
 	req.Header.Set("User-Agent", "crowdsec-for-silo-plugin/"+cmp.Or(version, "dev"))
@@ -120,7 +120,7 @@ func unreachable(u *url.URL, err error) error {
 	if errors.As(err, &urlErr) {
 		err = urlErr.Err
 	}
-	return fmt.Errorf("Can't connect to %s (%w). Check the address, that CrowdSec is running, and LAPI_ADDRESS in its .env", u.Host, err)
+	return fmt.Errorf("Can't connect to %s (%w). To find out why, run ./setup.sh --plugin in the crowdsec-for-silo folder", u.Host, err)
 }
 
 // reason turns a rule name from crowdsec-for-silo into words.

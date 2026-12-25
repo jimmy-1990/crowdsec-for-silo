@@ -6,6 +6,7 @@ real firewall and real published ports without touching the firewall of this mac
 Needs Docker and internet access, and runs those containers with --privileged.
 """
 import os
+import re
 import subprocess
 import time
 import unittest
@@ -178,6 +179,16 @@ class Install(unittest.TestCase):
                     self.assertFalse(self.reaches(blocked, target), target)
                     self.assertTrue(self.reaches(other, target), target)
 
+    def assertPluginWorks(self, output):
+        """Can Silo's container read the bans with what setup.sh printed?"""
+        url = re.search(r"Address: (\S+)", output).group(1)
+        key = re.search(r"API key: (\S+)", output).group(1)
+        self.host("docker compose exec -T crowdsec cscli decisions add --ip 203.0.113.10")
+        bans = self.host(f"docker exec silo-stack-silo-1 wget -q -O - --header 'X-Api-Key: {key}'"
+                         f" '{url}/v1/decisions?origins=crowdsec,cscli'")
+        self.unban("203.0.113.10")
+        self.assertIn("203.0.113.10", bans)
+
     def test_blocks_guessing(self):
         self.host("docker compose --profile enforce up -d --build")
         self.addCleanup(self.host, "docker compose --profile enforce rm -sf bouncer")
@@ -193,6 +204,25 @@ class Install(unittest.TestCase):
         with self.subTest("stop blocking"):
             self.host("docker compose --profile enforce stop bouncer")
             self.assertTrue(self.reaches("2001:db8:79:1::a"))
+
+    def test_gets_ready_for_the_plugin(self):
+        self.host("docker compose --profile enforce up -d --build")
+        self.addCleanup(self.host, "docker compose --profile enforce rm -sf bouncer")
+        self.wait(lambda: "OK    Blocking is on" in self.check())
+        self.assertPluginWorks(self.host("./setup.sh --plugin"))
+        with self.subTest("other machines can't reach CrowdSec"):
+            self.assertFalse(self.reaches("198.18.79.30", (NAME, 8081)))
+        with self.subTest("blocking still works"):
+            self.assertBlocksGuessing([("198.18.79.30", "198.18.79.30", "198.18.79.31")], PUBLISHED)
+            self.assertNotIn("silo-plugin", self.check())
+            self.assertNotIn("isn't a private address", self.check())
+        with self.subTest("running it again keeps the key"):
+            self.assertIn("made earlier", self.host("./setup.sh --plugin"))
+        with self.subTest("all in one go on a new install"):
+            self.host("docker compose --profile enforce down -v &&"
+                      "rm .env crowdsec/parsers/silo-allowlist.yaml")
+            self.assertPluginWorks(self.host("./setup.sh --no-input --plugin"))
+            self.assertIn("OK    CrowdSec is running", self.check())
 
     def test_notices_hidden_ipv6_visitors(self):
         self.assertNotIn("IPv6", self.check())

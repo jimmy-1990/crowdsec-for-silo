@@ -98,7 +98,7 @@ esac
 
     def test_asks_which_of_several(self):
         self.containers(TWO)
-        self.assertEqual(self.run_setup(answers=["", "3", "x", "2", ""]), 0, self.output)
+        self.assertEqual(self.run_setup(answers=["", "3", "x", "2", "", ""]), 0, self.output)
         self.assertEqual(self.container(), "old-silo")
 
     def test_several_without_input(self):
@@ -114,7 +114,7 @@ esac
         self.assertEqual(self.container(), "Silo")
 
     def test_asks_for_addresses_until_valid(self):
-        answers = ["nonsense", "203.0.113.7 2001:db8:5::/64"]
+        answers = ["nonsense", "203.0.113.7 2001:db8:5::/64", "n"]
         self.assertEqual(self.run_setup(answers=answers), 0, self.output)
         self.assertIn("Not an IP address or range: nonsense", self.output)
         text = self.allowlist.read_text()
@@ -126,8 +126,9 @@ esac
         self.assertIn('  cidr:\n    - "2001:db8:5::9/64"\n', self.allowlist.read_text())
 
     def test_cancelling_writes_nothing(self):
-        self.assertEqual(self.run_setup(answers=["\x04"]), 1, self.output)
-        self.assertNothingWritten()
+        for answers in (["\x04"], ["", "\x04"]):
+            self.assertEqual(self.run_setup(answers=answers), 1, self.output)
+            self.assertNothingWritten()
 
     def test_never_overwrites(self):
         self.env.write_text("mine\n")
@@ -156,6 +157,49 @@ esac
                 code = self.run_setup("--allow", address)
                 self.assertEqual(code, 0 if address in good else 1, self.output)
                 self.assertEqual(self.allowlist.exists(), address in good)
+
+    def fake_plugin_docker(self):
+        """Enough for the plugin's part to reach `docker compose`, which fails."""
+        (self.dir / "bin/docker").write_text(f"""#!/bin/sh
+case "$1" in
+  ps) echo id0 ;;
+  inspect) case "$*" in *Running*) echo true ;; *) cat "{self.dir}/inspect" ;; esac ;;
+  network) printf '2001:db8::1\\n172.17.0.1\\n' ;;
+  compose) exit 1 ;;
+esac
+""")
+
+    def test_plugin_in_one_go(self):
+        """The rest runs in install_test.py, with real containers."""
+        self.fake_plugin_docker()
+        for args, answers in (((), ["", "y"]), (("--plugin",), None), (("--plugin",), [""])):
+            with self.subTest(args=args, answers=answers):
+                self.env.unlink(missing_ok=True)
+                self.allowlist.unlink(missing_ok=True)
+                self.run_setup(*args, answers=answers)
+                self.assertIn("LAPI_ADDRESS=172.17.0.1\n", self.env.read_text())
+                self.assertTrue(self.allowlist.exists())
+                self.assertNotIn("Switch to", self.output)
+                self.assertNotIn("Next:", self.output)
+
+    def test_plugin_after_an_earlier_setup(self):
+        """Changes only the address, and only after asking."""
+        self.assertEqual(self.run_setup(), 0, self.output)
+        before = self.env.read_text()
+        self.assertIn("LAPI_ADDRESS=127.0.0.1\n", before)
+        self.fake_plugin_docker()
+        for answer in ("n", "\x04"):
+            self.assertEqual(self.run_setup("--plugin", answers=[answer]), 1, self.output)
+            self.assertIn("Cancelled, nothing changed", self.output)
+            self.assertEqual(self.env.read_text(), before)
+        self.run_setup("--plugin", answers=[""])
+        self.assertEqual(sorted(self.env.read_text().splitlines()),
+                         sorted(before.replace("=127.0.0.1", "=172.17.0.1").splitlines()))
+        self.assertEqual(self.env.stat().st_mode & 0o777, 0o600)
+        after = self.env.read_text()
+        self.run_setup("--plugin", answers=[])
+        self.assertNotIn("Switch to", self.output)
+        self.assertEqual(self.env.read_text(), after)
 
     def test_bad_container_names(self):
         for name in ("", "a b", "a/b", "$(id)", "-x"):

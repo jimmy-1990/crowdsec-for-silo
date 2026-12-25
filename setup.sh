@@ -1,16 +1,19 @@
 #!/bin/sh
-# Writes .env and the allowlist. Never overwrites either one.
+# Writes .env and the allowlist, and never overwrites either one. For the Silo plugin, it
+# also starts CrowdSec, and can change LAPI_ADDRESS in .env.
 set -euf
 cd "$(dirname "$0")"
 allowlist=crowdsec/parsers/silo-allowlist.yaml
 
 usage() {
   cat <<'E'
-Usage: ./setup.sh [--container NAME] [--allow ADDRESS]... [--no-input]
+Usage: ./setup.sh [--container NAME] [--allow ADDRESS]... [--plugin] [--no-input]
 
   --container NAME  Silo's container name. Found automatically if left out.
   --allow ADDRESS   Never ban this address or range. Can be repeated.
                     An IPv6 address counts as its whole /64.
+  --plugin          Also start CrowdSec and print the address and key that the Silo
+                    plugin needs. Works after an earlier setup too.
   --no-input        Ask nothing. Fails if the Silo container isn't clear.
 E
 }
@@ -100,6 +103,17 @@ E
   done
 }
 
+ask_plugin() {
+  cat <<'E'
+
+An optional plugin can show who is banned on a page in Silo's admin area. If you want it,
+CrowdSec starts right after this, and you get an address and a key to enter in Silo.
+E
+  printf 'Use the plugin? [y/N] '
+  read -r answer || die "Cancelled, nothing written."
+  case "$answer" in [Yy]|[Yy][Ee][Ss]) plugin=yes ;; esac
+}
+
 write_allowlist() {
   ips= ranges=
   for a in $allow; do
@@ -140,7 +154,74 @@ write_env() {
   )
 }
 
-container= allow= ask=yes
+setting() { sed -n "s/^$1=//p" .env | tail -n 1 | tr -d "\"'\r"; }
+
+# This machine's address on Docker's default network. Every container can reach it, other
+# machines can't, and it exists before any container starts.
+docker_address() {
+  docker network inspect bridge --format '{{range .IPAM.Config}}{{println .Gateway}}{{end}}' |
+    grep -E '^[0-9]+\.[0-9.]+$' | head -n 1
+}
+
+# Changes nothing if CrowdSec already listens on an address that Silo might reach.
+open_api() {
+  case "$(setting LAPI_ADDRESS)" in ''|127.*|localhost) ;; *) return 0 ;; esac
+  address=$(docker_address) || true
+  [ -n "$address" ] || die "Couldn't find Docker's own address on this machine. In .env, set LAPI_ADDRESS to this
+machine's private address, then run: ./setup.sh --plugin"
+  if [ "$ask" = yes ] && [ "$need_env" = no ]; then
+    printf 'CrowdSec only listens on 127.0.0.1, which Silo cannot reach from its container.\n'
+    printf 'Switch to %s, which only this machine can reach, and restart CrowdSec? [Y/n] ' "$address"
+    read -r answer || die "Cancelled, nothing changed."
+    case "$answer" in ''|[Yy]|[Yy][Ee][Ss]) ;; *) die "Cancelled, nothing changed." ;; esac
+  fi
+  new=$(grep -v '^LAPI_ADDRESS=' .env)
+  printf '%s\nLAPI_ADDRESS=%s\n' "$new" "$address" > .env
+}
+
+setup_plugin() {
+  silo=$(setting SILO_CONTAINER)
+  [ "$(docker inspect --type container --format '{{.State.Running}}' "$silo" 2>/dev/null)" = true ] ||
+    die "The Silo container '$silo' isn't running. Start it, then run: ./setup.sh --plugin"
+  open_api
+  # The bouncer uses the same address, so if blocking is on, it has to follow.
+  if [ -n "$(docker compose --profile enforce ps -q bouncer)" ]; then
+    docker compose --profile enforce up -d
+  else
+    docker compose up -d
+  fi
+  echo "Waiting for CrowdSec..."
+  tries=0
+  until docker compose exec -T crowdsec cscli lapi status >/dev/null 2>&1; do
+    tries=$((tries + 1))
+    [ "$tries" -lt 60 ] || die "CrowdSec isn't answering. Look at: docker compose logs crowdsec"
+    sleep 2
+  done
+  url=http://$(docker compose port crowdsec 8080)
+  # Try it from Silo's own network, with the CrowdSec image because it has wget.
+  image=$(docker inspect --format '{{.Config.Image}}' "$(docker compose ps -q crowdsec)")
+  docker run --rm --network "container:$silo" --entrypoint wget "$image" \
+    -q -T 5 -O /dev/null "$url/health" ||
+    die "Silo can't reach CrowdSec at $url. A firewall on this machine may be blocking
+containers. If you changed LAPI_ADDRESS in .env yourself, check that too."
+  if docker compose exec -T crowdsec cscli bouncers inspect silo-plugin >/dev/null 2>&1; then
+    key="made earlier, and can't be shown again. For a new one, run this and then
+           ./setup.sh --plugin again:
+           docker compose exec crowdsec cscli bouncers delete silo-plugin"
+  else
+    key=$(docker compose exec -T crowdsec cscli bouncers add silo-plugin -o raw) ||
+      die "Couldn't make a key."
+  fi
+  cat <<E
+
+Silo can reach CrowdSec. Enter these in the plugin's settings in Silo:
+
+  Address: $url
+  API key: $key
+E
+}
+
+container= allow= ask=yes plugin=no
 [ -t 0 ] || ask=no
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -150,6 +231,7 @@ while [ $# -gt 0 ]; do
     --allow)
       valid_address "${2-}" || die "--allow needs an IP address or range, not '${2-}'"
       allow="$allow $2"; shift 2 ;;
+    --plugin) plugin=yes; shift ;;
     --no-input) ask=no; shift ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; exit 2 ;;
@@ -163,6 +245,7 @@ need_env=yes need_allowlist=yes
 # Ask everything first, so that cancelling leaves nothing half done.
 [ "$need_env" = yes ] && [ -z "$container" ] && choose_container
 [ "$need_allowlist" = yes ] && [ -z "$allow" ] && [ "$ask" = yes ] && ask_allow
+[ "$need_env" = yes ] && [ "$plugin" = no ] && [ "$ask" = yes ] && ask_plugin
 [ "$need_allowlist" = yes ] && { write_allowlist; echo "Wrote $allowlist"; }
 [ "$need_env" = yes ] && { write_env; echo "Wrote .env"; }
-echo "Next: docker compose up -d"
+if [ "$plugin" = yes ]; then setup_plugin; else echo "Next: docker compose up -d"; fi

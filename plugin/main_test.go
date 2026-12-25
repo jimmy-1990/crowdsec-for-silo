@@ -154,7 +154,7 @@ func TestSettingsCheck(t *testing.T) {
 		return resp
 	}
 	for _, url := range []string{"", "192.168.1.10:8081", "ftp://a", "http://", "http://user:pass@a", "http://a/?b=c", "http://a b"} {
-		if resp := check(url, testKey, true); resp.GetOk() || resp.GetFieldErrors()["url"] == "" || !strings.Contains(resp.GetMessage(), "http://192") {
+		if resp := check(url, testKey, true); resp.GetOk() || resp.GetFieldErrors()["url"] == "" || !strings.Contains(resp.GetMessage(), "http://172") {
 			t.Errorf("accepted the address %q", url)
 		}
 	}
