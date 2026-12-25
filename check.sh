@@ -170,11 +170,12 @@ never_banned() {
 }
 
 # Bouncers on other machines. A key used from a second address is listed as name@address.
+# The plugin for Silo only asks for bans while someone looks at its page, so it is left out.
 check_proxies() {
   tab=$(printf '\t')
   # shellcheck disable=SC2016 # expanded inside the container
   proxies=$(crowdsec sh -c 'cscli bouncers list -o json | yq -p json -o tsv \
-      "[.[] | select(.name | test(\"^silo(@|$)\") | not) | [.last_pull // \"-\", .name, .ip_address]]"' 2>/dev/null |
+      "[.[] | select(.name | test(\"^silo(-plugin)?(@|$)\") | not) | [.last_pull // \"-\", .name, .ip_address]]"' 2>/dev/null |
     LC_ALL=C sort | awk -F '\t' '{ sub(/@.*/, "", $2); last[$2] = $1 "\t" $2 "\t" $3 } END { for (n in last) print last[n] }')
   proxy_ok=no
   while IFS=$tab read -r pulled name address; do

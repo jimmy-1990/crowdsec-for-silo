@@ -9,6 +9,7 @@ block the address at the host firewall.
 - **Blocking**, off until you turn it on. It covers Docker's published ports and the
   host's own, over IPv4 and IPv6.
 - **Blocking at a reverse proxy** on another machine, with a separate key for each proxy.
+- **A Silo plugin**, optional, that shows the current bans on an admin page.
 - **`setup.sh`** finds the Silo container and asks which address to never ban.
 - **`check.sh`** finds a broken setup, sign-in lines it can't read, visitors whose real
   address is hidden, and proxies that aren't connected. It can run from cron.

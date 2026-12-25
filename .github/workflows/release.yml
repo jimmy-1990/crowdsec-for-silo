@@ -1,0 +1,26 @@
+name: release
+
+# Push a tag such as v0.1.0 that matches the version in plugin/manifest.json. This makes a
+# draft release with the plugin's files. Publish it by hand.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: plugin/go.mod
+          cache-dependency-path: plugin/go.sum
+      - run: test "$GITHUB_REF_NAME" = "v$(jq -r .version plugin/manifest.json)"
+      - run: make -C plugin test e2e build
+      - run: gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "$GITHUB_REF_NAME" --notes "See CHANGELOG.md." plugin/dist/*
+        env:
+          GH_TOKEN: ${{ github.token }}

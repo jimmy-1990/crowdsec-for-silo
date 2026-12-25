@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="refresh" content="60">
+<title>CrowdSec - Silo</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #141417; color: #e8e8ec; font: 16px/1.5 system-ui, sans-serif; }
+  main { max-width: 60rem; margin: 0 auto; padding: 2rem 1rem; }
+  a { color: inherit; }
+  h1 { margin: 1rem 0; font-size: 1.75rem; }
+  h2 { margin: 2rem 0 .5rem; font-size: 1.15rem; }
+  .status { padding: .75rem 1rem; border-left: 4px solid; border-radius: 4px; background: #1c1c20; overflow-wrap: anywhere; }
+  .good { border-color: #4ade80; }
+  .bad { border-color: #f87171; }
+  .scroll { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { padding: .5rem .75rem .5rem 0; border-bottom: 1px solid #34343b; text-align: left; vertical-align: top; }
+  th { color: #a4a4ae; font-weight: 500; }
+  td:first-child { overflow-wrap: anywhere; }
+  .note { color: #a4a4ae; font-size: .9rem; }
+  code { padding: .1rem .3rem; border-radius: 4px; background: #26262c; overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<main>
+  <a href="/admin">Back to Silo</a>
+  <h1>CrowdSec</h1>
+{{- if not .Configured}}
+  <p class="status bad">Not set up yet. Enter CrowdSec's address and API key in this plugin's settings.</p>
+{{- else if .Problem}}
+  <p class="status bad">{{.Problem}}.</p>
+  <p class="note">Guessing may still be detected and blocked. This page just can't tell.</p>
+{{- else}}
+  <p class="status good">CrowdSec is answering.</p>
+  <h2>Banned now: {{.Total}}</h2>
+{{- if .Bans}}
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Address</th><th>Reason</th><th>Time left</th></tr></thead>
+    <tbody>
+{{- range .Bans}}
+      <tr><td>{{.Address}}</td><td>{{.Reason}}{{if .Manual}} <span class="note">(added by hand)</span>{{end}}</td><td>{{left .Left}}</td></tr>
+{{- end}}
+    </tbody>
+  </table>
+  </div>
+{{- if gt .Total (len .Bans)}}
+  <p class="note">Only the first {{len .Bans}} are shown.</p>
+{{- end}}
+  <p class="note">To unban one, run this in the crowdsec-for-silo folder, with <code>--range</code> instead of <code>--ip</code> if it contains a slash:<br>
+  <code>docker compose exec crowdsec cscli decisions delete --ip ADDRESS</code></p>
+{{- else}}
+  <p>Nobody is banned right now.</p>
+{{- end}}
+  <p class="note">Addresses from CrowdSec's community blocklist aren't listed. This page can't tell whether
+  blocking is on, or whether Silo's log is being read. For that, run <code>./check.sh</code> in the
+  crowdsec-for-silo folder.</p>
+{{- end}}
+</main>
+</body>
+</html>
