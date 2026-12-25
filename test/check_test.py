@@ -66,10 +66,9 @@ class Check(unittest.TestCase):
                        "DISABLE_ONLINE_API": "true"}
         cls.addClassCleanup(docker, "rm", "-f", SILO)
         cls.silo()
-        subprocess.run([cls.dir / "setup.sh", "--no-input", "--container", SILO],
-                       check=True, stdout=subprocess.DEVNULL)
         cls.addClassCleanup(cls.compose, "--profile", "enforce", "down", "-v", "--rmi", "local")
-        cls.compose("up", "-d")
+        subprocess.run([cls.dir / "setup.sh", "--no-input", "--container", SILO],
+                       check=True, env=cls.environ, stdout=subprocess.DEVNULL)
         cls.wait(lambda: "OK    CrowdSec is running" in cls.check()[1])
         # Only lines written after CrowdSec attached to the container are read.
         cls.wait(lambda: cls.log(sign_in()) or "is reading Silo's log" in cls.check()[1])

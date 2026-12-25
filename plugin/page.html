@@ -30,7 +30,7 @@
   <a href="/admin">Back to Silo</a>
   <h1>CrowdSec</h1>
 {{- if not .Configured}}
-  <p class="status bad">Not set up yet. Enter CrowdSec's address and API key in this plugin's settings.</p>
+  <p class="status bad">Not set up yet. Paste the connection code from setup.sh into this plugin's settings.</p>
 {{- else if .Problem}}
   <p class="status bad">{{.Problem}}.</p>
   <p class="note">Guessing may still be detected and blocked. This page just can't tell.</p>

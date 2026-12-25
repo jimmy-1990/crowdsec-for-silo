@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Test setup.sh in a temporary folder, with a stand-in for the docker command."""
+"""Test setup.sh and update.sh in a temporary folder, with a stand-in for the docker command."""
+import datetime
 import os
 import pathlib
 import pty
@@ -9,11 +10,44 @@ import subprocess
 import tempfile
 import unittest
 
+from lines import CASES, line
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SHELL = os.environ.get("SETUP_SHELL", "sh").split()
 SILO = "ghcr.io/silo-server/silo-server:latest"
 ONE = [f"/media-silo-1 running {SILO}", "/postgres running pgvector/pgvector:pg18"]
-TWO = [f"/Silo running {SILO}", f"/old-silo exited {SILO}"]
+TWO = [f"/Silo running {SILO}", f"/old-silo running {SILO}"]
+# Enough of docker to get through setup.sh. Commands run inside a container read their input
+# like the real ones do, which would swallow answers. install_test.py uses the real thing.
+DOCKER = r"""#!/bin/sh
+cd "$(dirname "$0")/.."
+echo "$*" >> calls
+for last; do :; done
+case "$*" in
+  "compose version") [ ! -e no-compose ] ;;
+  "ps -aq") cut -d ' ' -f 1 inspect; exit "$(cat status)" ;;
+  "inspect --format"*) cat inspect ;;
+  *State.Status*bouncer) echo running ;;
+  *State.Status*) awk -v name="/$last" '$1 == name { print $2; found = 1 } END { exit !found }' inspect ;;
+  *Config.Image*) echo crowdsec ;;
+  network*) printf '2001:db8::1\n172.17.0.1\n' ;;
+  logs*) cat log ;;
+  *explain*) grep -q 'client_ip=192.168' && echo 'ignored by whitelist' ;;
+  compose*"ps -aq bouncer") [ ! -e blocking ] || echo bouncer ;;
+  *"enforce up"*--build) touch blocking ;;
+  compose*port*) echo 172.17.0.1:8081 ;;
+  *exec*) cat > /dev/null
+    case "$*" in
+      *"bouncers inspect"*) [ -e key ] ;;
+      *"bouncers add"*) touch key; echo k3y/+= ;;
+      *"bouncers delete"*) rm key ;;
+    esac ;;
+esac
+"""
+CHECK = """#!/bin/sh
+echo "OK    CrowdSec is reading Silo's log"
+[ ! -e "$(dirname "$0")/blocking" ] || echo "OK    Blocking is on"
+"""
 
 
 class Setup(unittest.TestCase):
@@ -22,25 +56,34 @@ class Setup(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.dir = pathlib.Path(temp.name, "with space")
         (self.dir / "crowdsec/parsers").mkdir(parents=True)
-        for name in ("setup.sh", ".env.example"):
+        for name in ("setup.sh", "update.sh", ".env.example"):
             shutil.copy(ROOT / name, self.dir)
         self.env = self.dir / ".env"
         self.allowlist = self.dir / "crowdsec/parsers/silo-allowlist.yaml"
+        self.program("bin/docker", DOCKER)
+        self.program("bin/sleep", "#!/bin/sh\n")
+        self.program("check.sh", CHECK)
+        (self.dir / "log").touch()
         self.containers(ONE)
+
+    def program(self, name, text):
+        path = self.dir / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(text)
+        path.chmod(0o755)
 
     def containers(self, lines, status=0):
         """Make `docker ps` and `docker inspect` report these containers."""
-        (self.dir / "bin").mkdir(exist_ok=True)
-        (self.dir / "inspect").write_text("".join(line + "\n" for line in lines))
-        fake = self.dir / "bin/docker"
-        ids = " ".join(f"id{i}" for i in range(len(lines)))
-        fake.write_text(f"""#!/bin/sh
-case "$1" in
-  ps) for id in {ids}; do echo "$id"; done; exit {status} ;;
-  inspect) cat "{self.dir}/inspect" ;;
-esac
-""")
-        fake.chmod(0o755)
+        (self.dir / "inspect").write_text("".join(text + "\n" for text in lines))
+        (self.dir / "status").write_text(str(status))
+
+    def sign_in(self, **changes):
+        """Make Silo's log contain a sign-in, a rejected one unless changed."""
+        case = CASES[0]._replace(**changes)
+        (self.dir / "log").write_text(line(case, datetime.datetime.now(datetime.timezone.utc)) + "\n")
+
+    def calls(self):
+        return (self.dir / "calls").read_text()
 
     def run_setup(self, *args, answers=None):
         """Run setup.sh. With answers, it gets a terminal and is asked questions."""
@@ -68,17 +111,28 @@ esac
         self.assertFalse(self.env.exists(), self.output)
         self.assertFalse(self.allowlist.exists(), self.output)
 
+    def setting(self, name):
+        return re.search(rf"^{name}=(.*)$", self.env.read_text(), re.M).group(1)
+
+    def start_over(self):
+        for name in (".env", "crowdsec/parsers/silo-allowlist.yaml", "blocking", "key", "calls"):
+            (self.dir / name).unlink(missing_ok=True)
+
     def test_finds_the_only_silo(self):
         self.assertEqual(self.run_setup(), 0, self.output)
         self.assertEqual(self.container(), "media-silo-1")
         self.assertRegex(self.env.read_text(), r"(?m)^BOUNCER_KEY=[0-9a-f]{64}$")
+        self.assertEqual(self.setting("DISABLE_ONLINE_API"), "false")
+        self.assertEqual(self.setting("LAPI_ADDRESS"), "127.0.0.1")
         self.assertEqual(self.env.stat().st_mode & 0o777, 0o600)
         self.assertIn("cidr: []", self.allowlist.read_text())
+        self.assertIn("compose up -d\n", self.calls())
+        self.assertNotIn("enforce up", self.calls())
 
     def test_finds_a_pinned_or_mirrored_image(self):
         for image in ("ghcr.io/silo-server/silo-server@sha256:abc",
                       "registry.example/silo-server/silo-server"):
-            self.env.unlink(missing_ok=True)
+            self.start_over()
             self.containers([f"/pinned running {image}"])
             self.assertEqual(self.run_setup(), 0, self.output)
             self.assertEqual(self.container(), "pinned")
@@ -90,58 +144,135 @@ esac
             self.assertIn("No Silo container found", self.output)
             self.assertNothingWritten()
 
+    def test_silo_not_running(self):
+        self.containers([f"/Silo exited {SILO}"])
+        for args in ((), ("--container", "Silo")):
+            self.assertEqual(self.run_setup(*args), 1, self.output)
+            self.assertIn("'Silo' is exited, not running", self.output)
+            self.assertNothingWritten()
+        self.assertEqual(self.run_setup("--container", "other"), 1, self.output)
+        self.assertIn("Couldn't find the Silo container 'other'", self.output)
+        self.assertNothingWritten()
+
     def test_docker_not_available(self):
         self.containers([], status=1)
         self.assertEqual(self.run_setup(), 1, self.output)
         self.assertIn("Is Docker running", self.output)
         self.assertNothingWritten()
 
+    def test_compose_missing(self):
+        (self.dir / "no-compose").touch()
+        self.assertEqual(self.run_setup(), 1, self.output)
+        self.assertIn("needs Docker with the Compose plugin", self.output)
+        self.assertNothingWritten()
+
     def test_asks_which_of_several(self):
         self.containers(TWO)
-        self.assertEqual(self.run_setup(answers=["", "3", "x", "2", "", ""]), 0, self.output)
+        self.assertEqual(self.run_setup(answers=["", "3", "x", "2", "", "", "s", "", "n"]), 0,
+                         self.output)
         self.assertEqual(self.container(), "old-silo")
 
     def test_several_without_input(self):
         self.containers(TWO)
         for kwargs in ({}, {"answers": ["1"]}):
             self.assertEqual(self.run_setup("--no-input", **kwargs), 1, self.output)
-            self.assertIn("old-silo (exited)", self.output)
+            self.assertIn("old-silo (running)", self.output)
             self.assertNothingWritten()
 
-    def test_named_container_skips_docker(self):
-        self.containers([], status=1)
-        self.assertEqual(self.run_setup("--container", "Silo"), 0, self.output)
-        self.assertEqual(self.container(), "Silo")
+    def test_everything_in_one_go(self):
+        self.sign_in(ip="203.0.113.7")
+        self.assertEqual(self.run_setup(answers=["n", "y", "", "y", "y"]), 0, self.output)
+        self.assertEqual(self.setting("DISABLE_ONLINE_API"), "true")
+        self.assertEqual(self.setting("LAPI_ADDRESS"), "172.17.0.1")
+        self.assertIn("The wrong password came from 203.0.113.7.", self.output)
+        self.assertIn('    - "203.0.113.7"\n  cidr: []', self.allowlist.read_text())
+        self.assertIn("restart crowdsec", self.calls())
+        self.assertIn("OK    Blocking is on", self.output)
+        self.assertIn("\n  http://172.17.0.1:8081#k3y/+=\n", self.output)
 
-    def test_asks_for_addresses_until_valid(self):
-        answers = ["nonsense", "203.0.113.7 2001:db8:5::/64", "n"]
+    def test_address_from_the_sign_in(self):
+        cases = {
+            "IPv6": ({"ip": "2001:db8:5::9"}, ["y"], '  cidr:\n    - "2001:db8:5::9/64"\n'),
+            "JSON": ({"ip": "203.0.113.7", "fmt": "json"}, ["y"], '    - "203.0.113.7"\n'),
+            "someone else": ({"ip": "203.0.113.7"}, ["", "maybe", "n"], None),
+            "LAN": ({"ip": "192.168.1.50"}, [], None),
+        }
+        for name, (changes, answers, expected) in cases.items():
+            with self.subTest(name):
+                self.start_over()
+                self.sign_in(**changes)
+                if changes.get("fmt") == "json":
+                    log = self.dir / "log"
+                    log.write_text(log.read_text().replace(
+                        "{", '{"path_pattern":"/api/v2/auth/login",', 1))
+                self.assertEqual(self.run_setup(answers=["", "", "", *answers, "n"]), 0, self.output)
+                self.assertIn(f"came from {changes['ip']}.", self.output)
+                text = self.allowlist.read_text()
+                if expected:
+                    self.assertIn(expected, text)
+                else:
+                    self.assertNotIn(changes["ip"], text)
+
+    def test_misleading_names_in_the_log(self):
+        self.sign_in(ip="203.0.113.7")
+        log = self.dir / "log"
+        log.write_text(log.read_text().replace(
+            "client_ip=", 'client_name="x client_ip=198.51.100.1 y" client_ip='))
+        self.run_setup(answers=["", "", "", "y", "n"])
+        self.assertIn("came from 203.0.113.7.", self.output)
+        self.assertNotIn("198.51.100.1", self.allowlist.read_text())
+
+    def test_no_wrong_password_yet(self):
+        self.sign_in(status=200)
+        answers = ["", "", "", "", "s", "nonsense", "203.0.113.7 2001:db8:5::/64", "n"]
         self.assertEqual(self.run_setup(answers=answers), 0, self.output)
+        self.assertEqual(self.output.count("shows no wrong password"), 2)
         self.assertIn("Not an IP address or range: nonsense", self.output)
-        text = self.allowlist.read_text()
         self.assertIn('  ip:\n    - "192.0.2.1" # example, not a real address\n'
-                      '    - "203.0.113.7"\n  cidr:\n    - "2001:db8:5::/64"\n', text)
+                      '    - "203.0.113.7"\n  cidr:\n    - "2001:db8:5::/64"\n',
+                      self.allowlist.read_text())
 
-    def test_widens_an_ipv6_address(self):
-        self.assertEqual(self.run_setup("--allow", "2001:db8:5::9"), 0, self.output)
+    def test_without_questions(self):
+        self.assertEqual(self.run_setup("--no-input", "--block", "--plugin", "--no-sharing",
+                                        "--allow", "2001:db8:5::9"), 0, self.output)
         self.assertIn('  cidr:\n    - "2001:db8:5::9/64"\n', self.allowlist.read_text())
+        self.assertEqual(self.setting("DISABLE_ONLINE_API"), "true")
+        self.assertIn("OK    Blocking is on", self.output)
+        self.assertIn("http://172.17.0.1:8081#k3y/+=", self.output)
 
     def test_cancelling_writes_nothing(self):
         for answers in (["\x04"], ["", "\x04"]):
             self.assertEqual(self.run_setup(answers=answers), 1, self.output)
             self.assertNothingWritten()
 
-    def test_never_overwrites(self):
-        self.env.write_text("mine\n")
+    def test_leaving_later_blocks_nothing(self):
+        self.assertEqual(self.run_setup(answers=["", "", "\x04", "\x04", "\x04"]), 0, self.output)
+        self.assertFalse((self.dir / "blocking").exists())
+
+    def test_problems_are_reported(self):
+        self.program("check.sh", CHECK + "echo 'FAIL  something'; exit 1\n")
+        self.assertEqual(self.run_setup("--plugin"), 1, self.output)
+        self.assertIn("FAIL  something", self.output)
+        self.assertIn("#k3y/+=", self.output)
+
+    def test_running_it_again(self):
+        """Overwrites nothing, and only asks what can still change."""
+        self.assertEqual(self.run_setup(), 0, self.output)
         self.allowlist.write_text("mine\n")
-        self.assertEqual(self.run_setup("--container", "x", "--allow", "203.0.113.7"), 0)
-        self.assertEqual(self.env.read_text(), "mine\n")
+        before = self.env.read_text()
+        self.sign_in(ip="203.0.113.7")
+        self.assertEqual(self.run_setup(answers=["", "y", "y"]), 0, self.output)
+        self.assertIn("add it to crowdsec/parsers/silo-allowlist.yaml", self.output)
+        self.assertIn("OK    Blocking is on", self.output)
+        self.assertEqual(self.run_setup(answers=["s"]), 0, self.output)
+        self.assertNotIn("Turn on blocking?", self.output)
+        self.assertEqual(self.env.read_text(), before)
         self.assertEqual(self.allowlist.read_text(), "mine\n")
 
     def test_adds_a_missing_allowlist(self):
-        self.env.write_text("mine\n")
-        self.containers([], status=1)
+        self.env.write_text("SILO_CONTAINER=media-silo-1\n")
         self.assertEqual(self.run_setup("--allow", "203.0.113.7"), 0, self.output)
-        self.assertEqual(self.env.read_text(), "mine\n")
+        self.assertEqual(self.env.read_text(), "SILO_CONTAINER=media-silo-1\n")
         self.assertIn('"203.0.113.7"', self.allowlist.read_text())
 
     def test_addresses(self):
@@ -152,53 +283,33 @@ esac
                "1:2:3", "1:2:3:4:5:6:7:8:9", "12345::", "g::1", '1.2.3.4" #', "example.com"]
         for address in good + bad:
             with self.subTest(address):
-                self.allowlist.unlink(missing_ok=True)
-                self.env.unlink(missing_ok=True)
+                self.start_over()
                 code = self.run_setup("--allow", address)
                 self.assertEqual(code, 0 if address in good else 1, self.output)
                 self.assertEqual(self.allowlist.exists(), address in good)
 
-    def fake_plugin_docker(self):
-        """Enough for the plugin's part to reach `docker compose`, which fails."""
-        (self.dir / "bin/docker").write_text(f"""#!/bin/sh
-case "$1" in
-  ps) echo id0 ;;
-  inspect) case "$*" in *Running*) echo true ;; *) cat "{self.dir}/inspect" ;; esac ;;
-  network) printf '2001:db8::1\\n172.17.0.1\\n' ;;
-  compose) exit 1 ;;
-esac
-""")
-
-    def test_plugin_in_one_go(self):
-        """The rest runs in install_test.py, with real containers."""
-        self.fake_plugin_docker()
-        for args, answers in (((), ["", "y"]), (("--plugin",), None), (("--plugin",), [""])):
-            with self.subTest(args=args, answers=answers):
-                self.env.unlink(missing_ok=True)
-                self.allowlist.unlink(missing_ok=True)
-                self.run_setup(*args, answers=answers)
-                self.assertIn("LAPI_ADDRESS=172.17.0.1\n", self.env.read_text())
-                self.assertTrue(self.allowlist.exists())
-                self.assertNotIn("Switch to", self.output)
-                self.assertNotIn("Next:", self.output)
-
     def test_plugin_after_an_earlier_setup(self):
         """Changes only the address, and only after asking."""
-        self.assertEqual(self.run_setup(), 0, self.output)
+        self.assertEqual(self.run_setup("--block"), 0, self.output)
         before = self.env.read_text()
-        self.assertIn("LAPI_ADDRESS=127.0.0.1\n", before)
-        self.fake_plugin_docker()
         for answer in ("n", "\x04"):
             self.assertEqual(self.run_setup("--plugin", answers=[answer]), 1, self.output)
             self.assertIn("Cancelled, nothing changed", self.output)
             self.assertEqual(self.env.read_text(), before)
-        self.run_setup("--plugin", answers=[""])
+        self.assertEqual(self.run_setup("--plugin", answers=[""]), 0, self.output)
         self.assertEqual(sorted(self.env.read_text().splitlines()),
                          sorted(before.replace("=127.0.0.1", "=172.17.0.1").splitlines()))
         self.assertEqual(self.env.stat().st_mode & 0o777, 0o600)
+        self.assertIn("--profile enforce up -d\n", self.calls())  # the bouncer follows
+        self.assertNotIn("wrong password", self.output)
+
         after = self.env.read_text()
-        self.run_setup("--plugin", answers=[])
-        self.assertNotIn("Switch to", self.output)
+        for args in ({"answers": ["n"]}, {}):
+            self.assertEqual(self.run_setup("--plugin", **args), 0, self.output)
+            self.assertNotIn("Switch to", self.output)
+            self.assertNotIn("k3y", self.output)
+        self.assertEqual(self.run_setup("--plugin", answers=["y"]), 0, self.output)
+        self.assertIn("#k3y/+=", self.output)
         self.assertEqual(self.env.read_text(), after)
 
     def test_bad_container_names(self):
@@ -206,6 +317,47 @@ esac
             with self.subTest(name):
                 self.assertEqual(self.run_setup("--container", name), 1, self.output)
                 self.assertNothingWritten()
+
+    def update(self, *args):
+        env = {**os.environ, "PATH": f"{self.dir}/bin:{os.environ['PATH']}"}
+        done = subprocess.run([*SHELL, self.dir / "update.sh", *args], env=env, text=True,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=20)
+        self.output = done.stdout
+        return done.returncode
+
+    def test_update(self):
+        """install_test.py applies one for real."""
+        self.assertEqual(self.update(), 1, self.output)
+        self.assertIn("Run ./setup.sh first", self.output)
+        self.assertEqual(self.run_setup(), 0, self.output)
+        self.assertEqual(self.update(), 1, self.output)
+        self.assertIn("didn't come from 'git clone'", self.output)
+
+        def git(*args, folder=self.dir):
+            subprocess.run(["git", "-C", folder, "-c", "user.name=x", "-c", "user.email=x", *args],
+                           check=True, capture_output=True)
+        source = self.dir.parent / "source"
+        source.mkdir()
+        shutil.copy(self.dir / "update.sh", source)
+        git("init", "-b", "main", folder=source)
+        git("add", ".", folder=source)
+        git("commit", "-m", "old", folder=source)
+        git("init", "-b", "main")
+        git("remote", "add", "origin", source)
+        (self.dir / "update.sh").unlink()
+        git("pull", "origin", "main")
+        git("branch", "--set-upstream-to", "origin/main")
+        with (source / "update.sh").open("a") as script:
+            script.write("echo new version\n")
+        git("commit", "-am", "new", folder=source)
+        (self.dir / "calls").unlink()
+        self.assertEqual(self.update(), 0, self.output)
+        self.assertIn("new version", self.output)
+        self.assertIn("compose restart crowdsec", self.calls())
+        self.assertNotIn("enforce up", self.calls())
+        (self.dir / "blocking").touch()
+        self.assertEqual(self.update("--no-pull"), 0, self.output)
+        self.assertIn("--profile enforce up -d --build", self.calls())
 
 
 if __name__ == "__main__":

@@ -70,7 +70,7 @@ func TestAgainstCrowdSec(t *testing.T) {
 
 	check := func(key string) *pluginv1.TestConfigurationResponse {
 		resp, err := pluginv1.NewConfigurationChecksClient(host.Conn()).TestConfiguration(t.Context(),
-			&pluginv1.TestConfigurationRequest{Config: config(t, url, key), EditedKey: configKey, BeforeSave: true})
+			&pluginv1.TestConfigurationRequest{Config: config(t, url+"#"+key), EditedKey: configKey, BeforeSave: true})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -81,11 +81,11 @@ func TestAgainstCrowdSec(t *testing.T) {
 			t.Fatalf("CrowdSec didn't accept the key: %s", check(testKey).GetMessage())
 		}
 	}
-	if resp := check("wrong"); resp.GetOk() || !strings.Contains(resp.GetMessage(), "rejected the API key") {
+	if resp := check("wrong"); resp.GetOk() || !strings.Contains(resp.GetMessage(), "rejected the connection code") {
 		t.Errorf("wrong key: %v", resp)
 	}
 
-	if _, err := host.Runtime().Configure(t.Context(), &pluginv1.ConfigureRequest{Config: config(t, url, testKey)}); err != nil {
+	if _, err := host.Runtime().Configure(t.Context(), &pluginv1.ConfigureRequest{Config: config(t, url+"#"+testKey)}); err != nil {
 		t.Fatal(err)
 	}
 	show := func() string {

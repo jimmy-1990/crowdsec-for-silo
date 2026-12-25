@@ -18,31 +18,26 @@ same machine.
 ```sh
 git clone https://github.com/jimmy-1990/crowdsec-for-silo.git
 cd crowdsec-for-silo
-./setup.sh                  # finds Silo, asks what it needs to know
-docker compose up -d        # detect only, blocks nothing
+./setup.sh
 ```
 
-Give `setup.sh` your home's public address when it asks, so you can't lock yourself
-out. It writes `.env` and `crowdsec/parsers/silo-allowlist.yaml`, and never overwrites
-them. It also asks whether you want to [see bans inside Silo](#see-bans-inside-silo).
-`./setup.sh --help` lists options for running it without questions.
+`setup.sh` finds Silo, starts CrowdSec, and asks you to sign in once with a wrong password.
+That shows whether detection works, and which address Silo sees for you, so that you can't
+lock yourself out. Then it asks whether to turn on blocking. Until you say yes, it only
+detects and blocks nothing. It also asks whether you want to
+[see bans inside Silo](#see-bans-inside-silo).
 
-Sign in to Silo with a wrong password, then check that everything works:
-
-```sh
-./check.sh
-```
-
-It checks that CrowdSec is reading the right container, that it understands Silo's
-sign-in lines, that Silo sees [visitors' real addresses](#real-addresses), and that the
-bouncer is connected if blocking is on.
-
-Then turn on blocking. If people reach Silo through a reverse proxy on another machine,
+If people reach Silo through a reverse proxy on another machine, say no to blocking and
 [block there instead](#block-at-a-reverse-proxy).
 
-```sh
-docker compose --profile enforce up -d --build
-```
+You can run `./setup.sh` again at any time, for example to turn on blocking later. It never
+overwrites your settings, which are in `.env` and `crowdsec/parsers/silo-allowlist.yaml`.
+`./setup.sh --help` lists options for running it without questions.
+
+To check everything again later, run `./check.sh`. It checks that CrowdSec is reading the
+right container, that it understands Silo's sign-in lines, that Silo sees
+[visitors' real addresses](#real-addresses), and that the bouncer, which does the blocking,
+is connected if blocking is on.
 
 Never ban another address: add it to `crowdsec/parsers/silo-allowlist.yaml`, then run
 `docker compose restart crowdsec`. For IPv6, add the whole `/64` under `cidr`.
@@ -55,16 +50,9 @@ See what was detected: `docker compose exec crowdsec cscli alerts list`
 
 ## Update or remove
 
-What changed is in [CHANGELOG.md](CHANGELOG.md). To update, run this in the
-`crowdsec-for-silo` folder:
-
-```sh
-git pull
-docker compose up -d
-docker compose restart crowdsec
-docker compose --profile enforce up -d --build    # only if blocking is on
-./check.sh
-```
+To update, run `./update.sh` in the `crowdsec-for-silo` folder. It gets the newest version,
+restarts what's needed, and checks that everything still works. What changed is in
+[CHANGELOG.md](CHANGELOG.md).
 
 To remove everything, including the ban list, run
 `docker compose --profile enforce down -v`, then delete the folder. If blocking was on,
@@ -131,9 +119,9 @@ their addresses either, so this can't block them.
 An optional Silo plugin adds an admin page that shows who is banned, why, and for how
 long. It only reads.
 
-`setup.sh` asks whether you want it, starts CrowdSec, and prints the address and key you
-need. It lets Silo's container reach CrowdSec, without opening it to other machines. If you
-said no before, or ever change `LAPI_ADDRESS`, run `./setup.sh --plugin`.
+Say yes to the plugin in `setup.sh`, and it prints a connection code. It lets Silo's
+container reach CrowdSec, without opening it to other machines. If you said no before, lose
+the code, or ever change `LAPI_ADDRESS` or `LAPI_PORT`, run `./setup.sh --plugin`.
 
 Then in Silo:
 
@@ -145,7 +133,7 @@ Then in Silo:
    ```
 2. "CrowdSec status" now shows under "Other sources". Install it. Silo calls it an external
    source because it isn't in Silo's own catalog.
-3. Open the plugin and enter the address and the key.
+3. Open the plugin and paste the connection code.
    Choose "Check connection" before you save: Silo saves settings that don't work, too.
 
 The page is in the admin menu, under "Plugin apps".
@@ -153,7 +141,7 @@ The page is in the admin menu, under "Plugin apps".
 - It lists the bans from the rules here and the ones you added by hand, not the community
   blocklist, which holds thousands of addresses.
 - It can't tell whether blocking is on, or whether Silo's log is being read. `check.sh` can.
-- The key can read the ban list, but can't change it.
+- The connection code contains a key that can read the ban list, but can't change it.
 - Like any Silo plugin, it runs with the same access as Silo itself.
 
 Silo checks for a new version once a day and installs it. To be asked first, change "Update
@@ -216,17 +204,17 @@ need this if your server has no public IPv6 address, or your router blocks incom
 - The Docker socket proxy is read-only, but it lets CrowdSec read container
   details, including environment variables.
 - By default CrowdSec registers with its central service and may share the address,
-  time and rule for attacks it sees. Set `DISABLE_ONLINE_API=true` in `.env` to turn that
-  off and go without the community blocklist. To do that before CrowdSec first starts, say
-  no to the plugin in `setup.sh`, and add it later with `./setup.sh --plugin`.
+  time and rule for attacks it sees. `setup.sh` asks about this before CrowdSec first
+  starts. To turn it off later, set `DISABLE_ONLINE_API=true` in `.env`, then run
+  `docker compose up -d`. You then go without the community blocklist.
 
 ## Tested
 
 - Synthetic log lines, on every push to `main` and every pull request: fast
   guessing (text and JSON logs) and slow guessing get banned, for IPv6 also when spread
   over a `/64`. Staying under either limit, successful sign-ins, expired tokens, LAN and
-  allowlisted addresses, and an injected address do not. `setup.sh` and `check.sh` are
-  tested there too.
+  allowlisted addresses, and an injected address do not. `setup.sh`, `update.sh` and
+  `check.sh` are tested there too.
 - About 100,000 real Silo request lines: the text pattern matched every one.
 - Setup, detection and `check.sh` on a real Silo server.
 - The whole install, also on every push to `main` and every pull request: the steps

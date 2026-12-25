@@ -6,7 +6,9 @@ real firewall and real published ports without touching the firewall of this mac
 Needs Docker and internet access, and runs those containers with --privileged.
 """
 import os
+import pty
 import re
+import select
 import subprocess
 import time
 import unittest
@@ -96,10 +98,13 @@ class Install(unittest.TestCase):
                  f" python /test/stand_in.py {DIRECT[1]}")
         cls.silo(SILO + IPV6)
         # From here on, the README.
-        cls.host("sed -i s/ONLINE_API=false/ONLINE_API=true/ .env.example")
-        cls.host("./setup.sh --no-input")
-        cls.host("docker compose up -d")
-        cls.wait(lambda: "OK    CrowdSec is running" in cls.check())
+        cls.setup_output = cls.setup([
+            ("Take part?", "n"),
+            ("Use the plugin?", "n"),
+            ("Press Enter", lambda: cls.guess("198.18.79.9", times=1) or ""),
+            ("Is that your own address?", "y"),
+            ("Turn on blocking?", "n"),
+        ])
 
     @classmethod
     def boot(cls, name, link):
@@ -128,6 +133,33 @@ class Install(unittest.TestCase):
         return docker("exec", "-i", name, "sh", "-c", command, **options)
 
     @classmethod
+    def setup(cls, answers):
+        """Run setup.sh in a terminal and answer its questions, in this order."""
+        master, terminal = pty.openpty()
+        done = subprocess.Popen(["docker", "exec", "-it", NAME, "./setup.sh"],
+                                stdin=terminal, stdout=terminal, stderr=terminal)
+        os.close(terminal)
+        output = asked = ""
+        while True:
+            if not select.select([master], [], [], 300)[0]:
+                done.kill()
+                raise RuntimeError(f"setup.sh is waiting, next answers {answers}:\n{output}")
+            try:
+                new = os.read(master, 4096).decode(errors="replace")
+            except OSError:  # it's done
+                break
+            output += new
+            asked += new
+            if answers and answers[0][0] in asked and asked.endswith((": ", "] ")):
+                answer = answers.pop(0)[1]
+                os.write(master, ((answer if isinstance(answer, str) else answer()) + "\n").encode())
+                asked = ""
+        os.close(master)
+        if done.wait() or answers:
+            raise RuntimeError(f"setup.sh failed, or never asked {answers}:\n{output}")
+        return output
+
+    @classmethod
     def check(cls):
         return cls.host("./check.sh; true")
 
@@ -145,7 +177,8 @@ class Install(unittest.TestCase):
             time.sleep(2)
         raise RuntimeError(f"timed out, last check:\n{cls.check()}")
 
-    def visitor(self, address, target, command):
+    @classmethod
+    def visitor(cls, address, target, command):
         name, port = target
         ipv4, ipv6 = ADDRESSES[name]
         flag, host = ("--ip6", f"[{ipv6}]") if ":" in address else ("--ip", ipv4)
@@ -159,8 +192,9 @@ class Install(unittest.TestCase):
     def reaches(self, address, target=PUBLISHED):
         return self.visitor(address, target, "wget -q -T 3 -O /dev/null $URL/").returncode == 0
 
-    def guess(self, address, target=PUBLISHED):
-        self.visitor(address, target, "for i in $(seq 12); do wget -q -T 3 -O /dev/null"
+    @classmethod
+    def guess(cls, address, target=PUBLISHED, times=12):
+        cls.visitor(address, target, f"for i in $(seq {times}); do wget -q -T 3 -O /dev/null"
                                       " --post-data x $URL/api/v2/auth/login; done")
 
     def unban(self, address):
@@ -181,8 +215,7 @@ class Install(unittest.TestCase):
 
     def assertPluginWorks(self, output):
         """Can Silo's container read the bans with what setup.sh printed?"""
-        url = re.search(r"Address: (\S+)", output).group(1)
-        key = re.search(r"API key: (\S+)", output).group(1)
+        url, key = re.search(r"^  (http://\S+)#(\S+)$", output, re.M).groups()
         self.host("docker compose exec -T crowdsec cscli decisions add --ip 203.0.113.10")
         bans = self.host(f"docker exec silo-stack-silo-1 wget -q -O - --header 'X-Api-Key: {key}'"
                          f" '{url}/v1/decisions?origins=crowdsec,cscli'")
@@ -190,13 +223,22 @@ class Install(unittest.TestCase):
         self.assertIn("203.0.113.10", bans)
 
     def test_blocks_guessing(self):
-        self.host("docker compose --profile enforce up -d --build")
+        self.assertIn("The wrong password came from 198.18.79.9.", self.setup_output)
+        self.assertIn("OK    CrowdSec understands Silo's sign-in lines", self.setup_output)
+        self.assertIn("NOTE  Blocking is off", self.setup_output)
         self.addCleanup(self.host, "docker compose --profile enforce rm -sf bouncer")
-        self.wait(lambda: "OK    Blocking is on" in self.check())
+        self.assertIn("OK    Blocking is on", self.host("./setup.sh --block"))
         self.assertBlocksGuessing([
             ("198.18.79.10", "198.18.79.10", "198.18.79.11"),
             ("2001:db8:79:1::a", "2001:db8:79:1:ffff::b", "2001:db8:79:2::a"),
         ], PUBLISHED, DIRECT)
+        with self.subTest("the address from the setup is never banned"):
+            self.guess("198.18.79.9")
+            time.sleep(15)  # the bouncer asks for bans every 10 seconds
+            self.assertTrue(self.reaches("198.18.79.9"))
+        with self.subTest("an update keeps blocking on"):
+            self.assertIn("OK    Blocking is on", self.host("./update.sh --no-pull"))
+            self.assertFalse(self.reaches("198.18.79.10"))
         with self.subTest("unban"):
             self.unban("198.18.79.10")
             self.wait(lambda: self.reaches("198.18.79.10"))
@@ -204,6 +246,8 @@ class Install(unittest.TestCase):
         with self.subTest("stop blocking"):
             self.host("docker compose --profile enforce stop bouncer")
             self.assertTrue(self.reaches("2001:db8:79:1::a"))
+        with self.subTest("an update keeps blocking off"):
+            self.assertIn("NOTE  Blocking is off", self.host("./update.sh --no-pull"))
 
     def test_gets_ready_for_the_plugin(self):
         self.host("docker compose --profile enforce up -d --build")
@@ -217,12 +261,13 @@ class Install(unittest.TestCase):
             self.assertNotIn("silo-plugin", self.check())
             self.assertNotIn("isn't a private address", self.check())
         with self.subTest("running it again keeps the key"):
-            self.assertIn("made earlier", self.host("./setup.sh --plugin"))
+            self.assertIn("already has a connection code", self.host("./setup.sh --plugin"))
         with self.subTest("all in one go on a new install"):
             self.host("docker compose --profile enforce down -v &&"
                       "rm .env crowdsec/parsers/silo-allowlist.yaml")
-            self.assertPluginWorks(self.host("./setup.sh --no-input --plugin"))
-            self.assertIn("OK    CrowdSec is running", self.check())
+            output = self.host("./setup.sh --no-input --no-sharing --block --plugin")
+            self.assertPluginWorks(output)
+            self.assertIn("OK    Blocking is on", output)
 
     def test_notices_hidden_ipv6_visitors(self):
         self.assertNotIn("IPv6", self.check())
