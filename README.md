@@ -24,14 +24,17 @@ Give `setup.sh` your home's public address when it asks, so you can't lock yours
 out. It writes `.env` and `crowdsec/parsers/silo-allowlist.yaml`, and never overwrites
 them. `./setup.sh --help` lists options for running it without questions.
 
-Sign in to Silo with a wrong password, then check that lines are being parsed:
+Sign in to Silo with a wrong password, then check that everything works:
 
 ```sh
-docker compose exec crowdsec cscli metrics show acquisition parsers
-docker compose exec crowdsec cscli alerts list
+./check.sh
 ```
 
-Then turn on blocking:
+It checks that CrowdSec is reading the right container, that it understands Silo's
+sign-in lines, and that the bouncer is connected if blocking is on.
+
+Then turn on blocking, unless people reach Silo through a reverse proxy on another
+machine or a tunnel. [Blocking here can't stop those](#know-before-you-use-it).
 
 ```sh
 docker compose --profile enforce up -d --build
@@ -43,6 +46,23 @@ Never ban another address: add it to `crowdsec/parsers/silo-allowlist.yaml`, the
 Unban someone: `docker compose exec crowdsec cscli decisions delete --ip 203.0.113.10`
 
 Stop blocking: `docker compose --profile enforce stop bouncer`
+
+See what was detected: `docker compose exec crowdsec cscli alerts list`
+
+## Keep checking
+
+A Silo update could change its log format, and detection would stop without an error.
+Run the check every day so you find out. With `--quiet` it prints only problems, and it
+exits with 1 if something is broken. For cron, with your own path:
+
+```
+0 9 * * * /path/to/crowdsec-for-silo/check.sh --quiet
+```
+
+Cron only tells you if it can send mail. Otherwise, run it from a monitoring tool.
+
+In Silo's log settings, keep the level at info or debug, and keep `apiv2` and
+`apiv2 request` off the quiet list. Either setting can hide the lines this depends on.
 
 ## What gets banned
 
@@ -59,9 +79,10 @@ With the online API on, CrowdSec's community blocklist is blocked too.
 
 ## Know before you use it
 
-- **Behind a reverse proxy on another machine, blocking here does nothing for
-  proxied traffic.** The firewall only sees the proxy's address. Detection still
-  works if Silo receives the real client address. Block on the proxy instead.
+- **Behind a reverse proxy on another machine, or a tunnel such as Cloudflare Tunnel,
+  detection works but blocking here doesn't.** Silo logs the visitor's real address if
+  its trusted proxies are set up, but this machine's firewall only sees the proxy
+  connecting. Block at the proxy instead.
 - A ban blocks the address from every service on the host, not only Silo.
 - Only Silo's own sign-in (API v2) is covered. Jellyfin-compatible and
   Audiobookshelf sign-ins are not.
@@ -75,17 +96,20 @@ With the online API on, CrowdSec's community blocklist is blocked too.
 ## Tested
 
 - Synthetic log lines, on every push to `main` and every pull request: fast
-  guessing (text and JSON logs, IPv4 and IPv6) and slow guessing get banned. Staying under either
-  limit, successful sign-ins, expired tokens, LAN and allowlisted addresses, and an
-  injected address do not. `setup.sh` is tested there too.
-- About 74,000 real Silo request lines: the text pattern matched every one.
+  guessing (text and JSON logs, IPv4 and IPv6) and slow guessing get banned. Staying
+  under either limit, successful sign-ins, expired tokens, LAN and allowlisted
+  addresses, and an injected address do not. `setup.sh` and `check.sh` are tested there
+  too.
+- About 100,000 real Silo request lines: the text pattern matched every one.
+- Setup, detection and `check.sh` on a real Silo server, without blocking.
 - Blocking and unblocking on the input and forward paths, over IPv4, in isolated
   containers.
 - Not tested: IPv6 blocking, arm64, and JSON logs from a real server.
 
-Run the tests yourself with `python3 test/setup_test.py` and `python3 test/run.py`.
-They need Python 3.9 or newer. The second also needs Docker, uses a temporary container
-and blocks nothing. Its cases are in `test/lines.py`.
+Run the tests yourself with `python3 test/setup_test.py`, `python3 test/run.py` and
+`python3 test/check_test.py`. They need Python 3.9 or newer, and the last two need
+Docker. They use temporary containers and don't touch your firewall. The sign-in cases
+are in `test/lines.py`.
 
 ## Licenses
 
