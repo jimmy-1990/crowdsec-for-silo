@@ -31,7 +31,8 @@ Sign in to Silo with a wrong password, then check that everything works:
 ```
 
 It checks that CrowdSec is reading the right container, that it understands Silo's
-sign-in lines, and that the bouncer is connected if blocking is on.
+sign-in lines, that Silo sees [visitors' real addresses](#real-addresses), and that the
+bouncer is connected if blocking is on.
 
 Then turn on blocking, unless people reach Silo through a reverse proxy on another
 machine or a tunnel. [Blocking here can't stop those](#know-before-you-use-it).
@@ -81,6 +82,25 @@ LAN addresses are never banned by these rules.
 
 With the online API on, CrowdSec's community blocklist is blocked too.
 
+## Real addresses
+
+Detection only works if Silo's log shows the visitor's own address. If people reach your
+server directly over IPv6, check this one: Docker networks have IPv6 off by default, but
+published ports still accept IPv6. Docker then passes those visitors on from its own
+address. That address is private, so guessing from there is never detected.
+
+If `check.sh` tells you about this, add this to the end of Silo's own compose file (not
+the one here). It needs Docker 27 or newer.
+
+```yaml
+networks:
+  default:
+    enable_ipv6: true
+```
+
+Then run `docker compose down` and `docker compose up -d` in Silo's folder. You don't
+need this if your server has no public IPv6 address, or your router blocks incoming IPv6.
+
 ## Know before you use it
 
 - **Behind a reverse proxy on another machine, or a tunnel such as Cloudflare Tunnel,
@@ -110,15 +130,18 @@ With the online API on, CrowdSec's community blocklist is blocked too.
   too.
 - About 100,000 real Silo request lines: the text pattern matched every one.
 - Setup, detection and `check.sh` on a real Silo server, without blocking.
-- Blocking and unblocking on the input path, over IPv4 and IPv6, on every push and pull
-  request. Over IPv4 also on the forward path, by hand.
-- Not tested: IPv6 blocking on the forward path, which Docker's published ports use,
-  arm64, and JSON logs from a real server.
+- The whole install, on every push and pull request: the steps above on a fresh Docker
+  host next to a stand-in for Silo, then guessing from outside over IPv4 and IPv6. The
+  guesser gets blocked, on Docker's published ports and on the host's own, while others
+  still get through. Unbanning and stopping the bouncer let them back in.
+- Blocking and unblocking a real Silo server's published port over IPv4, by hand.
+- Not tested: IPv6 on a real Silo server, arm64, and JSON logs from a real server.
 
-Run the tests yourself with `python3 test/setup_test.py`, `python3 test/run.py` and
-`python3 test/check_test.py`. They need Python 3.9 or newer, and the last two need
-Docker. They use temporary containers and don't touch your firewall. The sign-in cases
-are in `test/lines.py`.
+Run the tests yourself with `python3 test/setup_test.py`, `python3 test/run.py`,
+`python3 test/check_test.py` and `python3 test/install_test.py`. They need Python 3.9 or
+newer, and all but the first need Docker. They use temporary containers and leave
+your firewall's own rules alone. The install test runs a privileged container.
+The sign-in cases are in `test/lines.py`.
 
 ## Licenses
 

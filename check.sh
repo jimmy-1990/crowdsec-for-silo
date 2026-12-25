@@ -130,6 +130,26 @@ check_parsing() {
   fi
 }
 
+# Docker passes some visitors on from its own address, which hides who they are.
+check_addresses() {
+  for gateway in $(docker inspect --format \
+    '{{range .NetworkSettings.Networks}}{{.Gateway}} {{.IPv6Gateway}} {{end}}' "$silo"); do
+    if docker logs --since "$since" "$silo" 2>&1 | grep '/auth/login' |
+      grep -qE "client_ip(=|\": *\")$(printf '%s' "$gateway" | sed 's/\./\\./g')(\"| |\$)"; then
+      warn "Some sign-ins in the last $since show Docker's own address ($gateway) instead of the visitor's. Unless that was someone on this machine, guessing that way isn't detected. See 'Real addresses' in the README."
+      return
+    fi
+  done
+  # A public IPv6 address here, a port published over IPv6, but no IPv6 inside.
+  grep -q '^[23]' /proc/net/if_inet6 2>/dev/null || return 0
+  docker port "$silo" | grep -qF '[::]' || return 0
+  for network in $(docker inspect --format \
+    '{{range .NetworkSettings.Networks}}{{.NetworkID}} {{end}}' "$silo"); do
+    [ "$(docker network inspect --format '{{.EnableIPv6}}' "$network")" != true ] || return 0
+  done
+  note "Silo's Docker network has no IPv6, so it can't see the real address of anyone who connects directly over IPv6. See 'Real addresses' in the README"
+}
+
 check_blocking() {
   proxied="visitors who come through a reverse proxy on another machine, or a tunnel such as Cloudflare Tunnel. They are still detected, but have to be blocked at the proxy"
   bouncer=$(docker compose --profile enforce ps -aq bouncer)
@@ -161,5 +181,6 @@ check_silo
 check_crowdsec
 check_reading
 check_parsing
+check_addresses
 check_blocking
 [ "$failed" = no ]
