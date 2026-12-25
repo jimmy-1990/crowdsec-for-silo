@@ -27,6 +27,7 @@ services:
     volumes:
       - ./crowdsec/acquis.yaml:/etc/crowdsec/acquis.d/silo.yaml:ro
       - ./crowdsec/parsers/silo-logs.yaml:/etc/crowdsec/parsers/s01-parse/silo-logs.yaml:ro
+      - ./crowdsec/parsers/silo-private-ipv6.yaml:/etc/crowdsec/parsers/s02-enrich/silo-private-ipv6.yaml:ro
       # Written by setup.sh. Without it, stop with an error instead of mounting an empty folder.
       - type: bind
         source: ./crowdsec/parsers/silo-allowlist.yaml

@@ -22,10 +22,23 @@ from run import ROOT, docker
 PROJECT = f"silo-check-{os.getpid()}"
 SILO = f"{PROJECT}-stand-in"
 OVERRIDE = """services:
+  crowdsec:
+    networks:
+      visitors:
+        ipv4_address: 198.18.77.2
+        ipv6_address: 2001:db8:77::2
   bouncer:
     network_mode: "service:crowdsec"
     environment:
       LAPI_PORT: 8080
+networks:
+  visitors:
+    internal: true
+    enable_ipv6: true
+    ipam:
+      config:
+        - subnet: 198.18.77.0/24
+        - subnet: 2001:db8:77::/48
 """
 
 
@@ -182,6 +195,40 @@ class Check(unittest.TestCase):
         self.addCleanup(self.compose, "--profile", "enforce", "rm", "-sf", "bouncer")
         self.wait(lambda: "FAIL  The bouncer is" in self.check()[1])
         self.assertCheck(1)
+
+    def visit(self, address):
+        """Can a visitor with this address reach the machine the bouncer protects?"""
+        flag, target = ("--ip6", "2001:db8:77::2") if ":" in address else ("--ip", "198.18.77.2")
+        done = subprocess.run(["docker", "run", "--rm", "--network", f"{PROJECT}_visitors",
+                               flag, address, "alpine:3.22", "ping", "-c", "2", "-W", "2", target],
+                              capture_output=True, text=True)
+        return done.returncode == 0
+
+    def test_ban_blocks_traffic(self):
+        self.compose("--profile", "enforce", "up", "-d", "--build")
+        self.addCleanup(self.compose, "--profile", "enforce", "rm", "-sf", "bouncer")
+        self.wait(lambda: "OK    Blocking is on" in self.check()[1])
+        cases = {  # guesses from, also blocked, not blocked
+            "IPv4": ("198.18.77.10", "198.18.77.10", "198.18.77.11"),
+            "IPv6": ("2001:db8:77:1::a", "2001:db8:77:1:ffff::b", "2001:db8:77:2::a"),
+        }
+        for name, (guesser, blocked, other) in cases.items():
+            with self.subTest(name):
+                self.assertTrue(self.visit(blocked))
+                self.log(*[sign_in(ip=guesser) for _ in range(12)])
+                self.wait(lambda: not self.visit(blocked))
+                self.assertFalse(self.visit(guesser))
+                self.assertTrue(self.visit(other))
+                self.compose("exec", "-T", "crowdsec", "cscli", "decisions", "delete",
+                             "--ip", blocked)
+                self.wait(lambda: self.visit(blocked))
+        with self.subTest("stopping the bouncer unblocks everyone"):
+            self.log(*[sign_in(ip=guesser) for guesser in ("198.18.77.20", "2001:db8:77:3::a")
+                       for _ in range(12)])
+            self.wait(lambda: not self.visit("198.18.77.20") and not self.visit("2001:db8:77:3::a"))
+            self.compose("--profile", "enforce", "stop", "bouncer")
+            self.assertTrue(self.visit("198.18.77.20"))
+            self.assertTrue(self.visit("2001:db8:77:3::a"))
 
     def test_options(self):
         for since in ("", "24", "1d", "h", "5mh", "-1h", "1h2"):

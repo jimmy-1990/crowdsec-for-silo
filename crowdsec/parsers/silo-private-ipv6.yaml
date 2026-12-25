@@ -1,0 +1,8 @@
+# crowdsecurity/whitelists only covers private IPv4 addresses.
+name: local/silo-private-ipv6
+description: "Never ban private IPv6 addresses"
+whitelist:
+  reason: "private IPv6 address"
+  cidr:
+    - "fc00::/7"
+    - "fe80::/10"

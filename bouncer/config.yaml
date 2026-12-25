@@ -15,12 +15,13 @@ nftables:
     table: crowdsec-silo
     chain: crowdsec-silo-chain
     priority: -10
+  # Only fills the set. ipv6.nft creates the table and the rules, because the bouncer's
+  # own rules can't block a /64.
   ipv6:
     enabled: true
-    set-only: false
+    set-only: true
     table: crowdsec6-silo
-    chain: crowdsec6-silo-chain
-    priority: -10
+blacklists_ipv6: crowdsec6-silo-bans
 # forward covers Docker's published ports; input covers host networking
 nftables_hooks:
   - input

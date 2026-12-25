@@ -121,6 +121,10 @@ esac
         self.assertIn('  ip:\n    - "192.0.2.1" # example, not a real address\n'
                       '    - "203.0.113.7"\n  cidr:\n    - "2001:db8:5::/64"\n', text)
 
+    def test_widens_an_ipv6_address(self):
+        self.assertEqual(self.run_setup("--allow", "2001:db8:5::9"), 0, self.output)
+        self.assertIn('  cidr:\n    - "2001:db8:5::9/64"\n', self.allowlist.read_text())
+
     def test_cancelling_writes_nothing(self):
         self.assertEqual(self.run_setup(answers=["\x04"]), 1, self.output)
         self.assertNothingWritten()
