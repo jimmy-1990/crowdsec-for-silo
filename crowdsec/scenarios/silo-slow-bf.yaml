@@ -2,8 +2,26 @@
 type: leaky
 name: local/silo-slow-bf
 description: "Silo slow password guessing"
-filter: "evt.Meta.log_type == 'silo_auth_fail'"
+filter: "evt.Meta.log_type == 'silo_auth_fail' && !IsIPV6(evt.Meta.source_ip)"
 groupby: evt.Meta.source_ip
+capacity: 20
+leakspeed: 10m
+blackhole: 5m
+labels:
+  service: silo
+  behavior: "http:bruteforce"
+  remediation: true
+---
+# The same for IPv6, counting and banning the whole /64. One connection usually gets at
+# least that much, so a single address is easy to change.
+type: leaky
+name: local/silo-slow-bf-ipv6
+description: "Silo slow password guessing, IPv6"
+filter: "evt.Meta.log_type == 'silo_auth_fail' && IsIPV6(evt.Meta.source_ip)"
+groupby: 'IpToRange(evt.Meta.source_ip, "/64")'
+scope:
+  type: Range
+  expression: 'IpToRange(evt.Meta.source_ip, "/64")'
 capacity: 20
 leakspeed: 10m
 blackhole: 5m

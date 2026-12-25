@@ -85,14 +85,16 @@ def check(rules, banned):
     ok = True
     for case in CASES:
         want = {case.expect} if case.expect else set()
-        got = rules.get(case.ip, set())
-        passed = got == want and (case.ip in banned) == bool(want)
+        sources = case.sources()
+        got = set().union(*(rules.get(source, set()) for source in sources))
+        hit = sources & banned
+        passed = got == want and hit == (sources if want else set())
         ok &= passed
         detail = ", ".join(sorted(got)) or "no alert"
-        detail += ", banned" if case.ip in banned else ", not banned"
+        detail += ", banned " + ", ".join(sorted(hit)) if hit else ", not banned"
         print(f"{'PASS' if passed else 'FAIL'}  {case.name}: {detail}"
               + ("" if passed else f" (expected {case.expect or 'no ban'})"))
-    for ip in sorted((set(rules) | banned) - {case.ip for case in CASES}):
+    for ip in sorted((set(rules) | banned) - set().union(*(case.sources() for case in CASES))):
         ok = False
         print(f"FAIL  unexpected address {ip}")
     return ok

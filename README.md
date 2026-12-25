@@ -41,7 +41,7 @@ docker compose --profile enforce up -d --build
 ```
 
 Never ban another address: add it to `crowdsec/parsers/silo-allowlist.yaml`, then run
-`docker compose restart crowdsec`
+`docker compose restart crowdsec`. For IPv6, add the whole `/64` under `cidr`.
 
 Unban someone: `docker compose exec crowdsec cscli decisions delete --ip 203.0.113.10`
 
@@ -71,9 +71,13 @@ In Silo's log settings, keep the level at info or debug, and keep `apiv2` and
 | `silo-bf` | 10 failed sign-ins in quick succession |
 | `silo-slow-bf` | More than 20 failures that arrive faster than one every 10 minutes |
 
+For IPv6, `silo-bf-ipv6` and `silo-slow-bf-ipv6` do the same, but count and ban the
+whole `/64`. One connection usually gets at least that many addresses, so banning just
+one would be easy to get around.
+
 Bans last 4 hours, which is CrowdSec's default. A household shares one public
-address, so several people mistyping at once count together. Private LAN addresses
-are never banned by these rules.
+address, or one IPv6 `/64`, so several people mistyping at once count together. Private
+LAN addresses are never banned by these rules.
 
 With the online API on, CrowdSec's community blocklist is blocked too.
 
@@ -84,6 +88,10 @@ With the online API on, CrowdSec's community blocklist is blocked too.
   its trusted proxies are set up, but this machine's firewall only sees the proxy
   connecting. Block at the proxy instead.
 - A ban blocks the address from every service on the host, not only Silo.
+- Range bans you add yourself don't fully work. The bouncer
+  [can't block ranges](https://github.com/crowdsecurity/cs-firewall-bouncer/issues/396)
+  and only blocks the first address, or the first `/64` for IPv6. The bans from the
+  rules above aren't affected.
 - Only Silo's own sign-in (API v2) is covered. Jellyfin-compatible and
   Audiobookshelf sign-ins are not.
 - Silo Direct has not been tested.
@@ -96,15 +104,16 @@ With the online API on, CrowdSec's community blocklist is blocked too.
 ## Tested
 
 - Synthetic log lines, on every push to `main` and every pull request: fast
-  guessing (text and JSON logs, IPv4 and IPv6) and slow guessing get banned. Staying
-  under either limit, successful sign-ins, expired tokens, LAN and allowlisted
+  guessing (text and JSON logs) and slow guessing get banned, for IPv6 also when spread
+  over a `/64`. Staying under either limit, successful sign-ins, expired tokens, LAN and allowlisted
   addresses, and an injected address do not. `setup.sh` and `check.sh` are tested there
   too.
 - About 100,000 real Silo request lines: the text pattern matched every one.
 - Setup, detection and `check.sh` on a real Silo server, without blocking.
-- Blocking and unblocking on the input and forward paths, over IPv4, in isolated
-  containers.
-- Not tested: IPv6 blocking, arm64, and JSON logs from a real server.
+- Blocking and unblocking on the input path, over IPv4 and IPv6, on every push and pull
+  request. Over IPv4 also on the forward path, by hand.
+- Not tested: IPv6 blocking on the forward path, which Docker's published ports use,
+  arm64, and JSON logs from a real server.
 
 Run the tests yourself with `python3 test/setup_test.py`, `python3 test/run.py` and
 `python3 test/check_test.py`. They need Python 3.9 or newer, and the last two need

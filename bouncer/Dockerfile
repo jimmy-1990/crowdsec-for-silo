@@ -1,6 +1,7 @@
 FROM alpine:3.25
 ARG TARGETARCH
 ARG VERSION=v0.0.38
+RUN apk add --no-cache nftables
 RUN set -eu; \
     arch="${TARGETARCH:-$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')}"; \
     case "$arch" in \
@@ -14,4 +15,6 @@ RUN set -eu; \
     install -m 0755 "/tmp/crowdsec-firewall-bouncer-${VERSION}/crowdsec-firewall-bouncer" /usr/local/bin/; \
     rm -rf /tmp/*
 COPY config.yaml /etc/bouncer.yaml
-ENTRYPOINT ["/usr/local/bin/crowdsec-firewall-bouncer", "-c", "/etc/bouncer.yaml"]
+COPY ipv6.nft /etc/ipv6.nft
+COPY start.sh /start.sh
+ENTRYPOINT ["/start.sh"]

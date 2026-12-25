@@ -1,0 +1,28 @@
+# The bouncer can't block ranges with nftables: for 2001:db8:1:2::/64 it only adds the
+# first address, 2001:db8:1:2::, to the set.
+# https://github.com/crowdsecurity/cs-firewall-bouncer/issues/396
+# So the second rule in each chain compares just the first 64 bits of the visitor's
+# address. The first rule covers bans on a single address.
+
+# Start fresh, also if a table is left over from an earlier run.
+add table ip6 crowdsec6-silo
+delete table ip6 crowdsec6-silo
+
+table ip6 crowdsec6-silo {
+	set crowdsec6-silo-bans {
+		type ipv6_addr
+		flags timeout
+	}
+
+	chain input {
+		type filter hook input priority -10; policy accept;
+		ip6 saddr @crowdsec6-silo-bans counter drop
+		ip6 saddr & ffff:ffff:ffff:ffff:: @crowdsec6-silo-bans counter drop
+	}
+
+	chain forward {
+		type filter hook forward priority -10; policy accept;
+		ip6 saddr @crowdsec6-silo-bans counter drop
+		ip6 saddr & ffff:ffff:ffff:ffff:: @crowdsec6-silo-bans counter drop
+	}
+}

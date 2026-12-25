@@ -10,6 +10,7 @@ Usage: ./setup.sh [--container NAME] [--allow ADDRESS]... [--no-input]
 
   --container NAME  Silo's container name. Found automatically if left out.
   --allow ADDRESS   Never ban this address or range. Can be repeated.
+                    An IPv6 address counts as its whole /64.
   --no-input        Ask nothing. Fails if the Silo container isn't clear.
 E
 }
@@ -102,12 +103,17 @@ E
 write_allowlist() {
   ips= ranges=
   for a in $allow; do
-    case "$a" in */*) ranges="$ranges $a" ;; *) ips="$ips $a" ;; esac
+    case "$a" in
+      */*) ranges="$ranges $a" ;;
+      *:*) ranges="$ranges $a/64" ;; # IPv6 is banned by /64, so allow all of it
+      *) ips="$ips $a" ;;
+    esac
   done
   {
     cat <<'E'
 # Addresses that must never be banned. Private LAN ranges are already skipped by
-# crowdsecurity/whitelists. After editing: docker compose restart crowdsec
+# other files. IPv6 is banned by /64, so list a whole /64 under cidr, not one address
+# under ip. After editing: docker compose restart crowdsec
 name: local/silo-allowlist
 description: "Addresses to never ban"
 whitelist:
