@@ -170,7 +170,7 @@ never_banned() {
 }
 
 # Bouncers on other machines. A key used from a second address is listed as name@address.
-# The plugin for Silo only asks for bans while someone looks at its page, so it is left out.
+# silo-plugin is left out: v0.1.0's plugin used it, and only while someone looked at its page.
 check_proxies() {
   tab=$(printf '\t')
   # shellcheck disable=SC2016 # expanded inside the container
@@ -192,6 +192,16 @@ check_proxies() {
   done <<E
 $proxies
 E
+}
+
+# Only if the Silo plugin was set up.
+check_helper() {
+  case ",$(sed -n 's/^COMPOSE_PROFILES=//p' .env | tail -n 1 | tr -d "\"'\r")," in *,plugin,*) ;; *) return ;; esac
+  if docker compose exec -T helper wget -q -T 5 -O /dev/null http://127.0.0.1:8080/health >/dev/null 2>&1; then
+    ok "The Silo plugin's helper is running"
+  else
+    fail "The Silo plugin's helper isn't answering, so its page can't show anything. If it just started, try again in a minute. Otherwise look at: docker compose logs helper"
+  fi
 }
 
 check_blocking() {
@@ -225,4 +235,5 @@ check_parsing
 check_addresses
 check_proxies
 check_blocking
+check_helper
 [ "$failed" = no ]

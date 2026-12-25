@@ -35,13 +35,9 @@ case "$*" in
   *explain*) grep -q 'client_ip=192.168' && echo 'ignored by whitelist' ;;
   compose*"ps -aq bouncer") [ ! -e blocking ] || echo bouncer ;;
   *"enforce up"*--build) touch blocking ;;
-  compose*port*) echo 172.17.0.1:8081 ;;
+  compose*port*) echo 172.17.0.1:8082 ;;
   *exec*) cat > /dev/null
-    case "$*" in
-      *"bouncers inspect"*) [ -e key ] ;;
-      *"bouncers add"*) touch key; echo k3y/+= ;;
-      *"bouncers delete"*) rm key ;;
-    esac ;;
+    case "$*" in *"bouncers inspect"*) [ -e key ] ;; esac ;;
 esac
 """
 CHECK = """#!/bin/sh
@@ -126,8 +122,9 @@ class Setup(unittest.TestCase):
         self.assertEqual(self.setting("LAPI_ADDRESS"), "127.0.0.1")
         self.assertEqual(self.env.stat().st_mode & 0o777, 0o600)
         self.assertIn("cidr: []", self.allowlist.read_text())
-        self.assertIn("compose up -d\n", self.calls())
+        self.assertIn("compose up -d --build\n", self.calls())
         self.assertNotIn("enforce up", self.calls())
+        self.assertEqual(self.setting("COMPOSE_PROFILES"), "")
 
     def test_finds_a_pinned_or_mirrored_image(self):
         for image in ("ghcr.io/silo-server/silo-server@sha256:abc",
@@ -183,12 +180,13 @@ class Setup(unittest.TestCase):
         self.sign_in(ip="203.0.113.7")
         self.assertEqual(self.run_setup(answers=["n", "y", "", "y", "y"]), 0, self.output)
         self.assertEqual(self.setting("DISABLE_ONLINE_API"), "true")
-        self.assertEqual(self.setting("LAPI_ADDRESS"), "172.17.0.1")
+        self.assertEqual(self.setting("LAPI_ADDRESS"), "127.0.0.1")
+        self.assertEqual(self.setting("COMPOSE_PROFILES"), "plugin")
         self.assertIn("The wrong password came from 203.0.113.7.", self.output)
         self.assertIn('    - "203.0.113.7"\n  cidr: []', self.allowlist.read_text())
         self.assertIn("restart crowdsec", self.calls())
         self.assertIn("OK    Blocking is on", self.output)
-        self.assertIn("\n  http://172.17.0.1:8081#k3y/+=\n", self.output)
+        self.assertRegex(self.output, r"\n  http://172\.17\.0\.1:8082#helper-[0-9a-f]{64}\n")
 
     def test_address_from_the_sign_in(self):
         cases = {
@@ -238,7 +236,7 @@ class Setup(unittest.TestCase):
         self.assertIn('  cidr:\n    - "2001:db8:5::9/64"\n', self.allowlist.read_text())
         self.assertEqual(self.setting("DISABLE_ONLINE_API"), "true")
         self.assertIn("OK    Blocking is on", self.output)
-        self.assertIn("http://172.17.0.1:8081#k3y/+=", self.output)
+        self.assertIn("http://172.17.0.1:8082#helper-", self.output)
 
     def test_cancelling_writes_nothing(self):
         for answers in (["\x04"], ["", "\x04"]):
@@ -253,7 +251,7 @@ class Setup(unittest.TestCase):
         self.program("check.sh", CHECK + "echo 'FAIL  something'; exit 1\n")
         self.assertEqual(self.run_setup("--plugin"), 1, self.output)
         self.assertIn("FAIL  something", self.output)
-        self.assertIn("#k3y/+=", self.output)
+        self.assertIn("#helper-", self.output)
 
     def test_running_it_again(self):
         """Overwrites nothing, and only asks what can still change."""
@@ -289,28 +287,37 @@ class Setup(unittest.TestCase):
                 self.assertEqual(self.allowlist.exists(), address in good)
 
     def test_plugin_after_an_earlier_setup(self):
-        """Changes only the address, and only after asking."""
+        """Only adds its own settings, also to an .env from v0.1.0 that has none of them."""
         self.assertEqual(self.run_setup("--block"), 0, self.output)
-        before = self.env.read_text()
-        for answer in ("n", "\x04"):
-            self.assertEqual(self.run_setup("--plugin", answers=[answer]), 1, self.output)
-            self.assertIn("Cancelled, nothing changed", self.output)
-            self.assertEqual(self.env.read_text(), before)
-        self.assertEqual(self.run_setup("--plugin", answers=[""]), 0, self.output)
-        self.assertEqual(sorted(self.env.read_text().splitlines()),
-                         sorted(before.replace("=127.0.0.1", "=172.17.0.1").splitlines()))
+        old = re.sub(r"(?m)^(# For the Silo|# helper listens|COMPOSE_|PLUGIN_|HELPER_).*\n", "",
+                     self.env.read_text())
+        self.env.write_text(old)
+        (self.dir / "key").touch()  # v0.1.0's
+        self.assertEqual(self.run_setup("--plugin", answers=[]), 0, self.output)
+        key = self.setting("PLUGIN_KEY")
+        self.assertRegex(key, "^helper-[0-9a-f]{64}$")
+        self.assertEqual(self.env.read_text(), old + "HELPER_ADDRESS=172.17.0.1\n"
+                         f"PLUGIN_KEY={key}\nCOMPOSE_PROFILES=plugin\n")
         self.assertEqual(self.env.stat().st_mode & 0o777, 0o600)
-        self.assertIn("--profile enforce up -d\n", self.calls())  # the bouncer follows
+        self.assertIn(f"\n  http://172.17.0.1:8082#{key}\n", self.output)
+        self.assertIn("bouncers delete silo-plugin", self.output)
         self.assertNotIn("wrong password", self.output)
 
         after = self.env.read_text()
-        for args in ({"answers": ["n"]}, {}):
-            self.assertEqual(self.run_setup("--plugin", **args), 0, self.output)
-            self.assertNotIn("Switch to", self.output)
-            self.assertNotIn("k3y", self.output)
-        self.assertEqual(self.run_setup("--plugin", answers=["y"]), 0, self.output)
-        self.assertIn("#k3y/+=", self.output)
+        (self.dir / "key").unlink()
+        self.assertEqual(self.run_setup("--plugin"), 0, self.output)
+        self.assertIn(f"#{key}\n", self.output)
+        self.assertNotIn("bouncers delete", self.output)
         self.assertEqual(self.env.read_text(), after)
+
+    def test_plugin_keeps_other_settings(self):
+        self.assertEqual(self.run_setup(), 0, self.output)
+        self.env.write_text(self.env.read_text()
+                            .replace("HELPER_ADDRESS=127.0.0.1", "HELPER_ADDRESS=192.168.1.10")
+                            .replace("COMPOSE_PROFILES=", "COMPOSE_PROFILES=mine"))
+        self.assertEqual(self.run_setup("--plugin"), 0, self.output)
+        self.assertEqual(self.setting("HELPER_ADDRESS"), "192.168.1.10")
+        self.assertEqual(self.setting("COMPOSE_PROFILES"), "mine,plugin")
 
     def test_bad_container_names(self):
         for name in ("", "a b", "a/b", "$(id)", "-x"):

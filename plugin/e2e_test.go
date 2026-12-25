@@ -3,6 +3,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -44,7 +45,10 @@ func docker(t *testing.T, args ...string) string {
 
 // Starts the real plugin the way Silo does, and points it at a real CrowdSec.
 func TestAgainstCrowdSec(t *testing.T) {
-	id := docker(t, "run", "-d", "-v", "/var/lib/crowdsec/data", "-p", "127.0.0.1::8080", "-e", "DISABLE_ONLINE_API=true",
+	network := docker(t, "network", "create", fmt.Sprintf("silo-e2e-%d", os.Getpid()))
+	t.Cleanup(func() { docker(t, "network", "rm", network) })
+	id := docker(t, "run", "-d", "-v", "/etc/crowdsec", "-v", "/var/lib/crowdsec/data", "-p", "127.0.0.1::8080",
+		"--network", network, "--network-alias", "crowdsec", "-e", "DISABLE_ONLINE_API=true",
 		"-e", "BOUNCER_KEY_plugin="+testKey, crowdsecImage(t))
 	t.Cleanup(func() { docker(t, "rm", "-fv", id) })
 	cscli := func(args ...string) { docker(t, append([]string{"exec", id, "cscli"}, args...)...) }
@@ -112,6 +116,38 @@ func TestAgainstCrowdSec(t *testing.T) {
 	cscli("decisions", "delete", "--range", "2001:db8::/64")
 	mustContain(t, show(), "Nobody is banned right now")
 
+	// The same with the helper, with as few rights as in docker-compose.yml.
+	image := docker(t, "build", "-q", "--build-arg", "CROWDSEC="+crowdsecImage(t), "../helper")
+	helper := docker(t, "run", "-d", "--volumes-from", id, "--network", network, "-p", "127.0.0.1::8080", "--init",
+		"--read-only", "--tmpfs", "/tmp", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
+		"-e", "PLUGIN_KEY="+helperKey, image)
+	t.Cleanup(func() { docker(t, "rm", "-f", helper) })
+	url = "http://" + docker(t, "port", helper, "8080/tcp")
+	for deadline := time.Now().Add(time.Minute); !check(helperKey).GetOk(); time.Sleep(time.Second) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the helper didn't accept the key: %s", check(helperKey).GetMessage())
+		}
+	}
+	if resp := check(helperPrefix + "wrong"); resp.GetOk() || !strings.Contains(resp.GetMessage(), "rejected the connection code") {
+		t.Errorf("wrong key: %v", resp)
+	}
+	if _, err := host.Runtime().Configure(t.Context(), &pluginv1.ConfigureRequest{Config: config(t, url+"#"+helperKey)}); err != nil {
+		t.Fatal(err)
+	}
+	mustContain(t, show(), "Nobody is banned right now", "hasn&#39;t read anything", "Blocking is off on this machine",
+		"plugin (172.")
+	cscli("decisions", "add", "--ip", "203.0.113.10", "--reason", "local/silo-bf", "--duration", "90m30s")
+	mustContain(t, show(), "Banned now: 1", "<td>203.0.113.10</td><td>Password guessing", "<td>1 h 30 min</td>",
+		"<td>less than a minute ago</td><td>203.0.113.10</td><td>Password guessing</td><td>1</td>")
+
 	docker(t, "stop", id)
+	mustContain(t, show(), "CrowdSec isn&#39;t answering")
+	docker(t, "start", id)
+	for deadline := time.Now().Add(time.Minute); !strings.Contains(show(), "Banned now: 1"); time.Sleep(time.Second) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the helper didn't recover:\n%s", show())
+		}
+	}
+	docker(t, "stop", helper)
 	mustContain(t, show(), "Can&#39;t connect to")
 }

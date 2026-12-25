@@ -9,14 +9,13 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"slices"
 	"strings"
 	"time"
 	"unicode"
 )
 
 const (
-	requestTimeout  = 5 * time.Second
+	requestTimeout  = 10 * time.Second // the helper gives up after 8
 	maxResponseSize = 8 << 20
 )
 
@@ -31,7 +30,7 @@ var httpClient = &http.Client{
 var errKeyRejected = errors.New("CrowdSec rejected the connection code. To get a new one, run ./setup.sh --plugin in the crowdsec-for-silo folder")
 
 // settings come from the connection code that setup.sh prints, such as
-// http://172.17.0.1:8081#key.
+// http://172.17.0.1:8082#helper-key.
 type settings struct {
 	url *url.URL
 	key string
@@ -61,30 +60,16 @@ func parseCode(code string) (settings, error) {
 func (s settings) bans(ctx context.Context) ([]ban, error) {
 	u := s.url.JoinPath("v1", "decisions")
 	u.RawQuery = "type=ban&origins=crowdsec,cscli"
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	status, body, err := fetch(ctx, u, "X-Api-Key", s.key)
 	if err != nil {
-		return nil, errBadCode
+		return nil, err
 	}
-	req.Header.Set("X-Api-Key", s.key)
-	req.Header.Set("User-Agent", "crowdsec-for-silo-plugin/"+cmp.Or(version, "dev"))
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return nil, unreachable(u, err)
-	}
-	defer resp.Body.Close()
-	switch resp.StatusCode {
+	switch status {
 	case http.StatusOK:
 	case http.StatusUnauthorized, http.StatusForbidden:
 		return nil, errKeyRejected
 	default:
-		return nil, fmt.Errorf("%s answered with HTTP status %d. Is that CrowdSec's API?", u.Host, resp.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize+1))
-	if err != nil {
-		return nil, unreachable(u, err)
-	}
-	if len(body) > maxResponseSize {
-		return nil, errors.New("CrowdSec's ban list is too long to show here")
+		return nil, fmt.Errorf("%s answered with HTTP status %d. Is that CrowdSec's API?", u.Host, status)
 	}
 	// CrowdSec sends null when there are no bans.
 	var decisions []struct {
@@ -107,9 +92,31 @@ func (s settings) bans(ctx context.Context) ([]ban, error) {
 		}
 		bans = append(bans, ban{d.Value, reason(d.Scenario), d.Origin == "cscli", left})
 	}
-	// Bans from the same rule last equally long, so this puts the newest first.
-	slices.SortStableFunc(bans, func(a, b ban) int { return cmp.Compare(b.Left, a.Left) })
+	sortBans(bans)
 	return bans, nil
+}
+
+// fetch sends the key in this header, and returns the HTTP status and what came back.
+func fetch(ctx context.Context, u *url.URL, header, key string) (int, []byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return 0, nil, errBadCode
+	}
+	req.Header.Set(header, key)
+	req.Header.Set("User-Agent", "crowdsec-for-silo-plugin/"+cmp.Or(version, "dev"))
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return 0, nil, unreachable(u, err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize+1))
+	if err != nil {
+		return 0, nil, unreachable(u, err)
+	}
+	if len(body) > maxResponseSize {
+		return 0, nil, errors.New("CrowdSec's ban list is too long to show here")
+	}
+	return resp.StatusCode, body, nil
 }
 
 func unreachable(u *url.URL, err error) error {

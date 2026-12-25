@@ -1,5 +1,5 @@
-// This plugin adds an admin page to Silo that shows CrowdSec's
-// current bans. It only reads.
+// This plugin adds an admin page to Silo that shows what CrowdSec
+// detects and whether it works. It only reads.
 package main
 
 import (
@@ -55,11 +55,11 @@ func (s *server) Handle(ctx context.Context, req *pluginv1.HandleHTTPRequest) (*
 	var p page
 	if code := s.code.Load(); code != nil && *code != "" {
 		p.Configured = true
-		bans, err := bansFor(ctx, *code)
+		o, err := look(ctx, *code)
 		if err != nil {
 			p.Problem = err.Error()
 		}
-		p.Bans = bans
+		p.overview = o
 	}
 	body, err := p.render()
 	if err != nil {
@@ -68,12 +68,12 @@ func (s *server) Handle(ctx context.Context, req *pluginv1.HandleHTTPRequest) (*
 	return respond(http.StatusOK, "text/html; charset=utf-8", body), nil
 }
 
-func bansFor(ctx context.Context, code string) ([]ban, error) {
+func look(ctx context.Context, code string) (overview, error) {
 	s, err := parseCode(code)
 	if err != nil {
-		return nil, err
+		return overview{}, err
 	}
-	return s.bans(ctx)
+	return s.overview(ctx)
 }
 
 func respond(status int32, contentType string, body []byte) *pluginv1.HandleHTTPResponse {
@@ -90,7 +90,7 @@ func (s *server) TestConfiguration(ctx context.Context, req *pluginv1.TestConfig
 	if code == "" && req.GetBeforeSave() {
 		return &pluginv1.TestConfigurationResponse{Ok: true}, nil // The admin is removing the settings.
 	}
-	if _, err := bansFor(ctx, code); err != nil {
+	if _, err := look(ctx, code); err != nil {
 		resp := &pluginv1.TestConfigurationResponse{Message: err.Error() + "."}
 		if errors.Is(err, errBadCode) {
 			resp.FieldErrors = map[string]string{"code": err.Error()}

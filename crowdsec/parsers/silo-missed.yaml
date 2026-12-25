@@ -1,0 +1,8 @@
+# Counts rejected sign-ins that silo-logs.yaml read but didn't recognize as one, for the
+# Silo plugin. Bans nobody.
+name: local/silo-missed
+description: "Count rejected Silo sign-ins that weren't recognized"
+filter: "evt.Meta.service == 'silo' && evt.Parsed.status in ['401', '429'] && evt.Meta.log_type != 'silo_auth_fail' && evt.Parsed.message contains '/auth/login'"
+statics:
+  - meta: silo_unread
+    value: "yes"

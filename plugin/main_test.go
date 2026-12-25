@@ -80,7 +80,7 @@ func TestShowsBans(t *testing.T) {
 	mustContain(t, page, "CrowdSec is answering", "Banned now: 3",
 		"<td>203.0.113.10</td><td>Password guessing</td><td>3 h 58 min</td>",
 		"<td>2001:db8::/64</td><td>Slow password guessing</td><td>59 min</td>",
-		"&lt;script&gt;", "added by hand", "6 days")
+		"&lt;script&gt;", "added by hand", "6 days", "setup.sh --plugin")
 	if strings.Contains(page, "<script") || strings.Contains(page, "203.0.113.99") {
 		t.Error("the page has a script or an expired ban")
 	}
@@ -121,7 +121,7 @@ func TestShowsProblems(t *testing.T) {
 
 func TestLongListIsCut(t *testing.T) {
 	bans := make([]ban, maxRows+1)
-	html, err := page{Configured: true, Bans: bans}.render()
+	html, err := page{Configured: true, overview: overview{Bans: bans}}.render()
 	if err != nil {
 		t.Fatal(err)
 	}

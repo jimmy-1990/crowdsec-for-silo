@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.2.0
+
+- **The Silo plugin shows whether everything works**, not only the bans: whether CrowdSec is
+  reading Silo's log and understands the sign-in lines, whether blocking is on, here and at a
+  reverse proxy, and what was detected recently.
+
+If you already use the plugin, run `./update.sh`, then `./setup.sh --plugin`, and paste the
+new connection code into its settings. Until then it only shows the bans.
+
+To remove everything, the command is now `docker compose --profile "*" down -v`.
+
 ## v0.1.0
 
 First release. It reads the sign-in lines in Silo's log, spots password guessing, and can
