@@ -131,6 +131,7 @@ check_parsing() {
 }
 
 check_blocking() {
+  proxied="visitors who come through a reverse proxy on another machine, or a tunnel such as Cloudflare Tunnel. They are still detected, but have to be blocked at the proxy"
   bouncer=$(docker compose --profile enforce ps -aq bouncer)
   bouncer_state=
   [ -z "$bouncer" ] || bouncer_state=$(state "$bouncer")
@@ -138,6 +139,7 @@ check_blocking() {
     running) ;;
     ''|created|exited)
       note "Blocking is off. To turn it on: docker compose --profile enforce up -d --build"
+      note "Blocking here can't stop $proxied"
       return ;;
     *) fail "The bouncer is $bouncer_state, so nothing is blocked. Look at: docker compose logs bouncer"; return ;;
   esac
@@ -148,6 +150,7 @@ check_blocking() {
     [0-9]*)
       if [ $(($(date +%s) - $(epoch "$pulled"))) -lt 300 ]; then
         ok "Blocking is on, and the bouncer is getting bans from CrowdSec"
+        note "It can't stop $proxied"
         return
       fi ;;
   esac

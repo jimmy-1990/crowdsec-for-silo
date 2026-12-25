@@ -33,7 +33,8 @@ Sign in to Silo with a wrong password, then check that everything works:
 It checks that CrowdSec is reading the right container, that it understands Silo's
 sign-in lines, and that the bouncer is connected if blocking is on.
 
-Then turn on blocking:
+Then turn on blocking, unless people reach Silo through a reverse proxy on another
+machine or a tunnel. [Blocking here can't stop those](#know-before-you-use-it).
 
 ```sh
 docker compose --profile enforce up -d --build
@@ -78,9 +79,10 @@ With the online API on, CrowdSec's community blocklist is blocked too.
 
 ## Know before you use it
 
-- **Behind a reverse proxy on another machine, blocking here does nothing for
-  proxied traffic.** The firewall only sees the proxy's address. Detection still
-  works if Silo receives the real client address. Block on the proxy instead.
+- **Behind a reverse proxy on another machine, or a tunnel such as Cloudflare Tunnel,
+  detection works but blocking here doesn't.** Silo logs the visitor's real address if
+  its trusted proxies are set up, but this machine's firewall only sees the proxy
+  connecting. Block at the proxy instead.
 - A ban blocks the address from every service on the host, not only Silo.
 - Only Silo's own sign-in (API v2) is covered. Jellyfin-compatible and
   Audiobookshelf sign-ins are not.
@@ -98,7 +100,8 @@ With the online API on, CrowdSec's community blocklist is blocked too.
   under either limit, successful sign-ins, expired tokens, LAN and allowlisted
   addresses, and an injected address do not. `setup.sh` and `check.sh` are tested there
   too.
-- About 74,000 real Silo request lines: the text pattern matched every one.
+- About 100,000 real Silo request lines: the text pattern matched every one.
+- Setup, detection and `check.sh` on a real Silo server, without blocking.
 - Blocking and unblocking on the input and forward paths, over IPv4, in isolated
   containers.
 - Not tested: IPv6 blocking, arm64, and JSON logs from a real server.

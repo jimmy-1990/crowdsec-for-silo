@@ -172,9 +172,11 @@ class Check(unittest.TestCase):
 
     def test_blocking(self):
         self.silo(sign_in())
-        self.assertCheck(0, "NOTE  Blocking is off")
+        self.assertCheck(0, "NOTE  Blocking is off", "NOTE  Blocking here can't stop visitors")
         self.compose("--profile", "enforce", "up", "-d", "--build")
         self.wait(lambda: "OK    Blocking is on" in self.check()[1])
+        self.assertCheck(0, "NOTE  It can't stop visitors who come through a reverse proxy")
+        self.assertEqual(self.check("--quiet"), (0, ""))
         self.compose("exec", "-T", "crowdsec", "cscli", "bouncers", "delete", "silo")
         self.compose("--profile", "enforce", "restart", "bouncer")
         self.addCleanup(self.compose, "--profile", "enforce", "rm", "-sf", "bouncer")
