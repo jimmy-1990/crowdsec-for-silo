@@ -1,0 +1,95 @@
+# crowdsec-for-silo
+
+Runs [CrowdSec](https://www.crowdsec.net) next to a [Silo](https://siloserver.org)
+server in Docker. It reads Silo's log, spots password guessing, and can block the
+address at the host firewall.
+
+Unofficial. Not affiliated with or endorsed by CrowdSec or Silo Media L.L.C.
+
+## Install
+
+You need Linux, Docker with the Compose plugin, and Silo running in Docker on the
+same machine.
+
+```sh
+./setup.sh                  # writes .env with a random key
+nano .env                   # set SILO_CONTAINER to your container's name
+docker compose up -d        # detect only, blocks nothing
+```
+
+Sign in to Silo with a wrong password, then check that lines are being parsed:
+
+```sh
+docker compose exec crowdsec cscli metrics show acquisition parsers
+docker compose exec crowdsec cscli alerts list
+```
+
+Before you turn on blocking, add your own public address to
+`crowdsec/parsers/silo-allowlist.yaml` and run `docker compose restart crowdsec`.
+Then:
+
+```sh
+docker compose --profile enforce up -d --build
+```
+
+Unban someone: `docker compose exec crowdsec cscli decisions delete --ip 203.0.113.10`
+
+Stop blocking: `docker compose --profile enforce stop bouncer`
+
+## What gets banned
+
+| Rule | Trigger, per address |
+|---|---|
+| `silo-bf` | 10 failed sign-ins in quick succession |
+| `silo-slow-bf` | More than 20 failures that arrive faster than one every 10 minutes |
+
+Bans last 4 hours, which is CrowdSec's default. A household shares one public
+address, so several people mistyping at once count together. Private LAN addresses
+are never banned by these rules.
+
+With the online API on, CrowdSec's community blocklist is blocked too.
+
+## Know before you use it
+
+- **Behind a reverse proxy on another machine, blocking here does nothing for
+  proxied traffic.** The firewall only sees the proxy's address. Detection still
+  works if Silo receives the real client address. Block on the proxy instead.
+- A ban blocks the address from every service on the host, not only Silo.
+- Only Silo's own sign-in (API v2) is covered. Jellyfin-compatible and
+  Audiobookshelf sign-ins are not.
+- Silo Direct has not been tested.
+- The Docker socket proxy is read-only, but it lets CrowdSec read container
+  details, including environment variables.
+- By default CrowdSec registers with its central service and may share the address,
+  time and rule for attacks it sees. Set `DISABLE_ONLINE_API=true` to turn that off
+  and go without the community blocklist.
+
+## Tested
+
+- Synthetic log lines: both text and JSON formats ban a guessing address. Nine
+  failures, successful sign-ins, expired tokens, LAN addresses and an injected
+  address do not.
+- About 74,000 real Silo request lines: the text pattern matched every one.
+- Blocking and unblocking on the input and forward paths, over IPv4, in isolated
+  containers.
+- Not tested: the slow rule reaching its limit, IPv6 blocking, arm64, and JSON logs
+  from a real server.
+
+`test/lines.py` prints the synthetic lines.
+
+## Licenses
+
+This repository is MIT. It bundles no third-party code. The images and the bouncer
+are downloaded from their publishers when you install: CrowdSec and its firewall
+bouncer are MIT, docker-socket-proxy is Apache-2.0. The community blocklist belongs
+to CrowdSec and comes under their terms; this repository does not redistribute it.
+
+CrowdSec and Silo are trademarks of their respective owners.
+
+## AI Disclosure
+
+- Harness: Claude Code 2.1.355
+- Tool(s): Claude Code
+- Model(s): claude-sonnet-5-6, claude-opus-5-6
+- Involvement: Fully AI-generated, human reviewed
+- Adversarial review: n/a

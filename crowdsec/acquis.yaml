@@ -1,0 +1,6 @@
+source: docker
+docker_host: tcp://socket-proxy:2375
+container_name:
+  - ${SILO_CONTAINER}
+labels:
+  type: silo

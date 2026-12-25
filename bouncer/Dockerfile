@@ -1,0 +1,17 @@
+FROM alpine:3.22
+ARG TARGETARCH
+ARG VERSION=v0.0.38
+RUN set -eu; \
+    arch="${TARGETARCH:-$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')}"; \
+    case "$arch" in \
+      amd64) sum=3cb7ca302438ede690849218d585dee6cbba7915982f79f3dd45024a9eced31e ;; \
+      arm64) sum=5da2f17c05d042748fbc8eed9b8c3dfaeeac571c81b087a600fa2ba226c2116c ;; \
+      *) echo "unsupported architecture: $arch" >&2; exit 1 ;; \
+    esac; \
+    wget -qO /tmp/b.tgz "https://github.com/crowdsecurity/cs-firewall-bouncer/releases/download/${VERSION}/crowdsec-firewall-bouncer-linux-${arch}.tgz"; \
+    echo "$sum  /tmp/b.tgz" | sha256sum -c -; \
+    tar xzf /tmp/b.tgz -C /tmp; \
+    install -m 0755 "/tmp/crowdsec-firewall-bouncer-${VERSION}/crowdsec-firewall-bouncer" /usr/local/bin/; \
+    rm -rf /tmp/*
+COPY config.yaml /etc/bouncer.yaml
+ENTRYPOINT ["/usr/local/bin/crowdsec-firewall-bouncer", "-c", "/etc/bouncer.yaml"]

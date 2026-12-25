@@ -1,0 +1,27 @@
+mode: nftables
+update_frequency: 10s
+log_mode: stdout
+log_level: info
+api_url: http://127.0.0.1:${LAPI_PORT}/
+api_key: ${BOUNCER_KEY}
+disable_ipv6: false
+deny_action: DROP
+supported_decisions_types:
+  - ban
+nftables:
+  ipv4:
+    enabled: true
+    set-only: false
+    table: crowdsec-silo
+    chain: crowdsec-silo-chain
+    priority: -10
+  ipv6:
+    enabled: true
+    set-only: false
+    table: crowdsec6-silo
+    chain: crowdsec6-silo-chain
+    priority: -10
+# forward covers Docker's published ports; input covers host networking
+nftables_hooks:
+  - input
+  - forward

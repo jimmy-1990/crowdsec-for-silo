@@ -1,0 +1,30 @@
+# Silo API v2 request lines, text (default) and JSON log formats.
+# The text pattern is anchored and matches every field up to client_ip, so a
+# value a client controls cannot smuggle in a different address.
+name: local/silo-logs
+description: "Parse Silo sign-in requests"
+filter: "evt.Parsed.program == 'silo'"
+onsuccess: next_stage
+nodes:
+  - grok:
+      pattern: '^time=%{NOTSPACE:timestamp} level=[A-Z]+ msg="apiv2 request" component=apiv2 request_id=[A-Za-z0-9._-]+ api_major=[0-9]+ operation_id=%{WORD:operation_id} method=[A-Z]+ path_pattern=[^ ]+ status=%{INT:status} status_class=[0-9a-z]+ error_code=[A-Za-z0-9_]+ auth_class=[A-Za-z0-9_]+ duration_ms=[0-9]+ body_bytes=-?[0-9]+ client_ip=%{IP:client_ip}(?: |$)'
+      apply_on: message
+  - filter: "evt.Parsed.message startsWith '{' && JsonExtract(evt.Parsed.message, 'msg') == 'apiv2 request'"
+    statics:
+      - parsed: timestamp
+        expression: JsonExtract(evt.Parsed.message, 'time')
+      - parsed: operation_id
+        expression: JsonExtract(evt.Parsed.message, 'operation_id')
+      - parsed: status
+        expression: JsonExtract(evt.Parsed.message, 'status')
+      - parsed: client_ip
+        expression: JsonExtract(evt.Parsed.message, 'client_ip')
+statics:
+  - meta: service
+    value: silo
+  - target: evt.StrTime
+    expression: evt.Parsed.timestamp
+  - meta: source_ip
+    expression: evt.Parsed.client_ip
+  - meta: log_type
+    expression: "evt.Parsed.operation_id == 'login' && evt.Parsed.status in ['401', '429'] ? 'silo_auth_fail' : 'silo_request'"

@@ -1,0 +1,56 @@
+name: crowdsec-for-silo
+
+services:
+  socket-proxy:
+    image: tecnativa/docker-socket-proxy:3.4
+    restart: unless-stopped
+    environment:
+      CONTAINERS: 1
+      EVENTS: 1
+      INFO: 1
+      POST: 0
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks: [socket]
+
+  crowdsec:
+    image: crowdsecurity/crowdsec:v1.8.3
+    restart: unless-stopped
+    depends_on: [socket-proxy]
+    environment:
+      SILO_CONTAINER: ${SILO_CONTAINER:-silo-stack-silo-1}
+      PARSERS: "crowdsecurity/dateparse-enrich crowdsecurity/whitelists"
+      BOUNCER_KEY_silo: ${BOUNCER_KEY:?run ./setup.sh first}
+      DISABLE_ONLINE_API: ${DISABLE_ONLINE_API:-false}
+    ports:
+      - "127.0.0.1:${LAPI_PORT:-8081}:8080"
+    volumes:
+      - ./crowdsec/acquis.yaml:/etc/crowdsec/acquis.d/silo.yaml:ro
+      - ./crowdsec/parsers/silo-logs.yaml:/etc/crowdsec/parsers/s01-parse/silo-logs.yaml:ro
+      - ./crowdsec/parsers/silo-allowlist.yaml:/etc/crowdsec/parsers/s02-enrich/silo-allowlist.yaml:ro
+      - ./crowdsec/scenarios/silo-bf.yaml:/etc/crowdsec/scenarios/silo-bf.yaml:ro
+      - ./crowdsec/scenarios/silo-slow-bf.yaml:/etc/crowdsec/scenarios/silo-slow-bf.yaml:ro
+      - crowdsec-config:/etc/crowdsec
+      - crowdsec-data:/var/lib/crowdsec/data
+    networks: [socket, outbound]
+
+  bouncer:
+    profiles: [enforce]
+    build: ./bouncer
+    restart: unless-stopped
+    depends_on: [crowdsec]
+    network_mode: host
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN, NET_RAW]
+    environment:
+      BOUNCER_KEY: ${BOUNCER_KEY:?run ./setup.sh first}
+      LAPI_PORT: ${LAPI_PORT:-8081}
+
+networks:
+  socket:
+    internal: true
+  outbound:
+
+volumes:
+  crowdsec-config:
+  crowdsec-data:

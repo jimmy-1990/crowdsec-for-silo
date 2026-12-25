@@ -1,0 +1,13 @@
+# Slow guessing: more than 20 failures, spaced out to stay under the rule above.
+type: leaky
+name: local/silo-slow-bf
+description: "Silo slow password guessing"
+filter: "evt.Meta.log_type == 'silo_auth_fail'"
+groupby: evt.Meta.source_ip
+capacity: 20
+leakspeed: 10m
+blackhole: 5m
+labels:
+  service: silo
+  behavior: "http:bruteforce"
+  remediation: true

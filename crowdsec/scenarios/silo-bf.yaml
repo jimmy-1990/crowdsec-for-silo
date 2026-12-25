@@ -1,0 +1,13 @@
+# Fast guessing: 10 failed sign-ins in quick succession from one address.
+type: leaky
+name: local/silo-bf
+description: "Silo password guessing"
+filter: "evt.Meta.log_type == 'silo_auth_fail'"
+groupby: evt.Meta.source_ip
+capacity: 9
+leakspeed: 60s
+blackhole: 5m
+labels:
+  service: silo
+  behavior: "http:bruteforce"
+  remediation: true
