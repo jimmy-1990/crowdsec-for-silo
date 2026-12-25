@@ -1,0 +1,25 @@
+# Changelog
+
+## v0.1.0
+
+First release. It reads the sign-in lines in Silo's log, spots password guessing, and can
+block the address at the host firewall.
+
+- **Detection** of fast and slow guessing. IPv6 is counted and banned by `/64`.
+- **Blocking**, off until you turn it on. It covers Docker's published ports and the
+  host's own, over IPv4 and IPv6.
+- **Blocking at a reverse proxy** on another machine, with a separate key for each proxy.
+- **`setup.sh`** finds the Silo container and asks which address to never ban.
+- **`check.sh`** finds a broken setup, sign-in lines it can't read, visitors whose real
+  address is hidden, and proxies that aren't connected. It can run from cron.
+
+Good to know:
+
+- Only Silo's own sign-in is covered. Jellyfin-compatible and Audiobookshelf sign-ins are
+  not ([#7](https://github.com/jimmy-1990/crowdsec-for-silo/issues/7)).
+- Visitors who come through a tunnel or Cloudflare's proxy can be detected, but not
+  blocked.
+- Not tested: blocking over IPv6 with a real Silo server, arm64, and JSON logs from a real
+  server ([#6](https://github.com/jimmy-1990/crowdsec-for-silo/issues/6)).
+- By default, CrowdSec registers with its central service and may share the attacks it
+  sees. Set `DISABLE_ONLINE_API=true` in `.env` to turn that off.

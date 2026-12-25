@@ -12,10 +12,12 @@ Unofficial. Not affiliated with or endorsed by CrowdSec or Silo Media L.L.C.
 
 ## Install
 
-You need Linux, Docker with the Compose plugin, and Silo running in Docker on the
+You need Linux, Git, Docker with the Compose plugin, and Silo running in Docker on the
 same machine.
 
 ```sh
+git clone https://github.com/jimmy-1990/crowdsec-for-silo.git
+cd crowdsec-for-silo
 ./setup.sh                  # finds Silo, asks which address to never ban
 docker compose up -d        # detect only, blocks nothing
 ```
@@ -50,6 +52,23 @@ Stop blocking: `docker compose --profile enforce stop bouncer`
 
 See what was detected: `docker compose exec crowdsec cscli alerts list`
 
+## Update or remove
+
+What changed is in [CHANGELOG.md](CHANGELOG.md). To update, run this in the
+`crowdsec-for-silo` folder:
+
+```sh
+git pull
+docker compose up -d
+docker compose restart crowdsec
+docker compose --profile enforce up -d --build    # only if blocking is on
+./check.sh
+```
+
+To remove everything, including the ban list, run
+`docker compose --profile enforce down -v`, then delete the folder. If blocking was on,
+an empty firewall table, `crowdsec6-silo`, stays until the next reboot. It blocks nothing.
+
 ## Keep checking
 
 A Silo update could change its log format, and detection would stop without an error.
@@ -68,8 +87,9 @@ In Silo's log settings, keep the level at info or debug, and keep `apiv2` and
 ## Block at a reverse proxy
 
 If people reach Silo through a reverse proxy on another machine, the Silo machine's
-firewall only sees the proxy, so the ban has to happen on the proxy. CrowdSec stays next to Silo, and only the
-bouncer runs on the proxy, which needs Linux and Docker with the Compose plugin.
+firewall only sees the proxy, so the ban has to happen on the proxy. CrowdSec stays next
+to Silo, and only the bouncer runs on the proxy, which needs Linux and Docker with the
+Compose plugin.
 
 The two machines need a private network between them, such as your LAN or a VPN. The
 connection between them isn't encrypted, so never run it over the open internet.
@@ -164,18 +184,22 @@ need this if your server has no public IPv6 address, or your router blocks incom
 
 - Synthetic log lines, on every push to `main` and every pull request: fast
   guessing (text and JSON logs) and slow guessing get banned, for IPv6 also when spread
-  over a `/64`. Staying under either limit, successful sign-ins, expired tokens, LAN and allowlisted
-  addresses, and an injected address do not. `setup.sh` and `check.sh` are tested there
-  too.
+  over a `/64`. Staying under either limit, successful sign-ins, expired tokens, LAN and
+  allowlisted addresses, and an injected address do not. `setup.sh` and `check.sh` are
+  tested there too.
 - About 100,000 real Silo request lines: the text pattern matched every one.
-- Setup, detection and `check.sh` on a real Silo server, without blocking.
-- The whole install, on every push and pull request: the steps above on a fresh Docker
-  host next to a stand-in for Silo, then guessing from outside over IPv4 and IPv6. The
-  guesser gets blocked, on Docker's published ports and on the host's own, while others
-  still get through. Unbanning and stopping the bouncer let them back in.
+- Setup, detection and `check.sh` on a real Silo server.
+- The whole install, also on every push to `main` and every pull request: the steps
+  above on a fresh Docker host next to a stand-in for Silo, then guessing from outside
+  over IPv4 and IPv6. The guesser gets blocked, on Docker's published ports and on the
+  host's own, while others still get through. Unbanning and stopping the bouncer let
+  them back in.
 - Blocking at a reverse proxy on another machine, tested the same way with nginx.
-- Blocking and unblocking a real Silo server's published port over IPv4, by hand.
-- Not tested: IPv6 on a real Silo server, arm64, and JSON logs from a real server.
+- By hand over IPv4 with a real Silo server: blocking and unblocking on its published
+  port, and at an Apache reverse proxy on another machine. On that proxy, the bouncer ran
+  without Docker.
+- Not tested: blocking over IPv6 with a real Silo server, arm64, and JSON logs from a
+  real server.
 
 Run the tests yourself with `python3 test/setup_test.py`, `python3 test/run.py`,
 `python3 test/check_test.py` and `python3 test/install_test.py`. They need Python 3.9 or
