@@ -32,9 +32,12 @@ func crowdsecImage(t *testing.T) string {
 
 func docker(t *testing.T, args ...string) string {
 	t.Helper()
-	out, err := exec.Command("docker", args...).CombinedOutput()
+	cmd := exec.Command("docker", args...)
+	var problems strings.Builder
+	cmd.Stderr = &problems // also has the progress when it has to download the image
+	out, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("docker %s: %v\n%s", strings.Join(args, " "), err, out)
+		t.Fatalf("docker %s: %v\n%s%s", strings.Join(args, " "), err, out, &problems)
 	}
 	return strings.TrimSpace(string(out))
 }
