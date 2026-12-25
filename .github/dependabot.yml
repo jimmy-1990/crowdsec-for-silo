@@ -10,6 +10,10 @@ updates:
     directory: /bouncer
     schedule:
       interval: weekly
+  - package-ecosystem: gomod
+    directory: /plugin
+    schedule:
+      interval: weekly
   - package-ecosystem: github-actions
     directory: /
     schedule:

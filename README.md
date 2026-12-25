@@ -18,13 +18,14 @@ same machine.
 ```sh
 git clone https://github.com/jimmy-1990/crowdsec-for-silo.git
 cd crowdsec-for-silo
-./setup.sh                  # finds Silo, asks which address to never ban
+./setup.sh                  # finds Silo, asks what it needs to know
 docker compose up -d        # detect only, blocks nothing
 ```
 
 Give `setup.sh` your home's public address when it asks, so you can't lock yourself
 out. It writes `.env` and `crowdsec/parsers/silo-allowlist.yaml`, and never overwrites
-them. `./setup.sh --help` lists options for running it without questions.
+them. It also asks whether you want to [see bans inside Silo](#see-bans-inside-silo).
+`./setup.sh --help` lists options for running it without questions.
 
 Sign in to Silo with a wrong password, then check that everything works:
 
@@ -102,7 +103,8 @@ On the Silo machine:
 1. Add the proxy's address to `crowdsec/parsers/silo-allowlist.yaml`. A ban on the proxy
    itself would cut off everyone.
 2. In `.env`, set `LAPI_ADDRESS` to this machine's own address on the private network,
-   then run `docker compose up -d`. If `LAPI_ADDRESS` isn't in there yet, add it.
+   then run `docker compose up -d`, with `--profile enforce` before `up` if blocking is on
+   here too. If `LAPI_ADDRESS` isn't in there yet, add it.
 3. Make a key for the proxy: `docker compose exec crowdsec cscli bouncers add proxy`
 
 Copy the `bouncer` folder to the proxy. In that folder:
@@ -123,6 +125,36 @@ If `LAPI_ADDRESS` belongs to a VPN, the VPN has to be up before Docker starts.
 
 If visitors come through Cloudflare's proxy or a tunnel, the proxy's firewall doesn't see
 their addresses either, so this can't block them.
+
+## See bans inside Silo
+
+An optional Silo plugin adds an admin page that shows who is banned, why, and for how
+long. It only reads.
+
+`setup.sh` asks whether you want it, starts CrowdSec, and prints the address and key you
+need. It lets Silo's container reach CrowdSec, without opening it to other machines. If you
+said no before, or ever change `LAPI_ADDRESS`, run `./setup.sh --plugin`.
+
+Then in Silo:
+
+1. Download `plugin-linux-amd64` from the
+   [latest release](https://github.com/jimmy-1990/crowdsec-for-silo/releases/latest), or
+   `plugin-linux-arm64` for ARM.
+2. In the admin area, open Plugins, then Catalog. Under "Install from a file", choose the
+   file and upload it. Silo calls it unverified because it isn't in Silo's catalog.
+3. Open the plugin and enter the address and the key.
+   Choose "Check connection" before you save: Silo saves settings that don't work, too.
+
+The page is in the admin menu, under "Plugin apps".
+
+- It lists the bans from the rules here and the ones you added by hand, not the community
+  blocklist, which holds thousands of addresses.
+- It can't tell whether blocking is on, or whether Silo's log is being read. `check.sh` can.
+- The key can read the ban list, but can't change it.
+- Like any Silo plugin, it runs with the same access as Silo itself.
+
+To update it, upload the file from the new release. To remove it, uninstall it in Silo, then
+delete its key: `docker compose exec crowdsec cscli bouncers delete silo-plugin`
 
 ## What gets banned
 
@@ -177,8 +209,9 @@ need this if your server has no public IPv6 address, or your router blocks incom
 - The Docker socket proxy is read-only, but it lets CrowdSec read container
   details, including environment variables.
 - By default CrowdSec registers with its central service and may share the address,
-  time and rule for attacks it sees. Set `DISABLE_ONLINE_API=true` to turn that off
-  and go without the community blocklist.
+  time and rule for attacks it sees. Set `DISABLE_ONLINE_API=true` in `.env` to turn that
+  off and go without the community blocklist. To do that before CrowdSec first starts, say
+  no to the plugin in `setup.sh`, and add it later with `./setup.sh --plugin`.
 
 ## Tested
 
@@ -198,6 +231,8 @@ need this if your server has no public IPv6 address, or your router blocks incom
 - By hand over IPv4 with a real Silo server: blocking and unblocking on its published
   port, and at an Apache reverse proxy on another machine. On that proxy, the bouncer ran
   without Docker.
+- The Silo plugin: on every push to `main` and every pull request with a real CrowdSec, and
+  by hand in a real Silo server.
 - Not tested: blocking over IPv6 with a real Silo server, arm64, and JSON logs from a
   real server.
 
@@ -207,10 +242,14 @@ newer, and all but the first need Docker. They use temporary containers and leav
 your firewall's own rules alone. The install test runs privileged containers.
 The sign-in cases are in `test/lines.py`.
 
+The plugin is in `plugin/` and needs Go: `make -C plugin test e2e build`. The `e2e` part
+starts it the way Silo does, next to a real CrowdSec container.
+
 ## Licenses
 
-This repository is MIT. It bundles no third-party code. The images and the bouncer
-are downloaded from their publishers when you install: CrowdSec and its firewall
+This repository is MIT. It bundles no third-party code. The released plugin files contain
+other open source software, listed in `THIRD_PARTY_LICENSES.txt` next to them. The images
+and the bouncer are downloaded from their publishers when you install: CrowdSec and its firewall
 bouncer are MIT, docker-socket-proxy is Apache-2.0. The community blocklist belongs
 to CrowdSec and comes under their terms; this repository does not redistribute it.
 

@@ -208,6 +208,15 @@ class Check(unittest.TestCase):
         self.assertCheck(0, "OK    Bouncer 'proxy' at 127.0.0.1", "NOTE  Blocking is off")
         self.assertNotIn("can't stop visitors", self.check()[1])
 
+    def test_silo_plugin(self):
+        """It only asks for bans while someone looks at its page, which is no problem."""
+        self.silo(sign_in())
+        self.compose("exec", "-T", "crowdsec", "cscli", "bouncers", "add", "silo-plugin")
+        self.addCleanup(self.compose, "exec", "-T", "crowdsec", "cscli", "bouncers", "delete",
+                        "silo-plugin")
+        self.assertCheck(0, "NOTE  Blocking here can't stop visitors")
+        self.assertEqual(self.check("--quiet"), (0, ""))
+
     def visit(self, address):
         """Can a visitor with this address reach the machine the bouncer protects?"""
         flag, target = ("--ip6", "2001:db8:77::2") if ":" in address else ("--ip", "198.18.77.2")
