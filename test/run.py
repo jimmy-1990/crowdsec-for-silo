@@ -6,6 +6,7 @@ named in docker-compose.yml, in a temporary container that blocks nothing. The
 allowlist is a fresh one from setup.sh, not the one you use.
 """
 import json
+import os
 import pathlib
 import re
 import shutil
@@ -27,12 +28,19 @@ def docker(*args, **kwargs):
 
 
 def make_allowlist(folder):
+    """Run setup.sh with stand-ins that do nothing, just for the file it writes."""
     (folder / "crowdsec/parsers").mkdir(parents=True)
     for name in ("setup.sh", ".env.example"):
         shutil.copy(ROOT / name, folder)
+    for name in ("bin/docker", "check.sh"):
+        path = folder / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_text("#!/bin/sh\necho running\n")
+        path.chmod(0o755)
     args = [arg for address in ALLOW for arg in ("--allow", address)]
     subprocess.run([folder / "setup.sh", "--no-input", "--container", "test", *args],
-                   check=True, stdout=subprocess.DEVNULL)
+                   check=True, stdout=subprocess.DEVNULL,
+                   env={**os.environ, "PATH": f"{folder}/bin:{os.environ['PATH']}"})
 
 
 def start(folder):
