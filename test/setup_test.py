@@ -57,12 +57,20 @@ class Setup(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.dir = pathlib.Path(temp.name, "with space")
         (self.dir / "crowdsec/parsers").mkdir(parents=True)
-        for name in ("setup.sh", "update.sh", ".env.example"):
+        for name in ("setup.sh", "update.sh", ".env.example", "docker-compose.yml"):
             shutil.copy(ROOT / name, self.dir)
         self.env = self.dir / ".env"
         self.allowlist = self.dir / "crowdsec/parsers/silo-allowlist.yaml"
         self.program("bin/docker", DOCKER)
         self.program("bin/sleep", "#!/bin/sh\n")
+        # This machine is 192.168.1.10.
+        self.program("bin/ip", """#!/bin/sh
+case "$4" in
+  192.168.1.10) echo "local $4 dev lo src $4 uid 0" ;;
+  192.168.*|100.*) echo "$4 dev eth0 src 192.168.1.10 uid 0" ;;
+  *) exit 2 ;;
+esac
+""")
         self.program("check.sh", CHECK)
         (self.dir / "log").touch()
         self.containers(ONE)
@@ -170,7 +178,7 @@ class Setup(unittest.TestCase):
 
     def test_asks_which_of_several(self):
         self.containers(TWO)
-        self.assertEqual(self.run_setup(answers=["", "3", "x", "2", "", "", "s", "", "n"]), 0,
+        self.assertEqual(self.run_setup(answers=["", "3", "x", "2", "", "n", "s", "", "n"]), 0,
                          self.output)
         self.assertEqual(self.container(), "old-silo")
 
@@ -209,7 +217,7 @@ class Setup(unittest.TestCase):
                     log = self.dir / "log"
                     log.write_text(log.read_text().replace(
                         "{", '{"path_pattern":"/api/v2/auth/login",', 1))
-                self.assertEqual(self.run_setup(answers=["", "", "", *answers, "n"]), 0, self.output)
+                self.assertEqual(self.run_setup(answers=["", "n", "", *answers, "n"]), 0, self.output)
                 self.assertIn(f"came from {changes['ip']}.", self.output)
                 text = self.allowlist.read_text()
                 if expected:
@@ -222,13 +230,13 @@ class Setup(unittest.TestCase):
         log = self.dir / "log"
         log.write_text(log.read_text().replace(
             "client_ip=", 'client_name="x client_ip=198.51.100.1 y" client_ip='))
-        self.run_setup(answers=["", "", "", "y", "n"])
+        self.run_setup(answers=["", "n", "", "y", "n"])
         self.assertIn("came from 203.0.113.7.", self.output)
         self.assertNotIn("198.51.100.1", self.allowlist.read_text())
 
     def test_no_wrong_password_yet(self):
         self.sign_in(status=200)
-        answers = ["", "", "", "", "s", "nonsense", "203.0.113.7 2001:db8:5::/64", "n"]
+        answers = ["", "n", "", "", "s", "nonsense", "203.0.113.7 2001:db8:5::/64", "n"]
         self.assertEqual(self.run_setup(answers=answers), 0, self.output)
         self.assertEqual(self.output.count("shows no wrong password"), 2)
         self.assertIn("Not an IP address or range: nonsense", self.output)
@@ -250,7 +258,7 @@ class Setup(unittest.TestCase):
             self.assertNothingWritten()
 
     def test_leaving_later_blocks_nothing(self):
-        self.assertEqual(self.run_setup(answers=["", "", "\x04", "\x04", "\x04"]), 0, self.output)
+        self.assertEqual(self.run_setup(answers=["", "n", "\x04", "\x04", "\x04"]), 0, self.output)
         self.assertFalse((self.dir / "blocking").exists())
 
     def test_problems_are_reported(self):
@@ -268,6 +276,13 @@ class Setup(unittest.TestCase):
         self.assertEqual(self.run_setup(answers=["", "y", "y"]), 0, self.output)
         self.assertIn("add it to crowdsec/parsers/silo-allowlist.yaml", self.output)
         self.assertIn("OK    Blocking is on", self.output)
+        for address, before_it in (("203.0.113.7", "  ip:"), ("2001:db8:5::9", "  cidr:")):
+            self.allowlist.write_text('whitelist:\n  ip:\n    - "192.0.2.1"\n  cidr: []\n')
+            self.sign_in(ip=address)
+            self.assertEqual(self.run_setup(answers=["", "y"]), 0, self.output)
+            entry = address + "/64" if ":" in address else address
+            self.assertIn(f'{before_it}\n    - "{entry}"\n', self.allowlist.read_text())
+        self.allowlist.write_text("mine\n")
         self.assertEqual(self.run_setup(answers=["s"]), 0, self.output)
         self.assertNotIn("Turn on blocking?", self.output)
         self.assertEqual(self.env.read_text(), before)
@@ -361,6 +376,63 @@ class Setup(unittest.TestCase):
             self.assertEqual(self.run_setup("--changes", changes), 0, self.output)
             self.assertIn("OK    Blocking is on", self.output)
 
+    def test_removing_the_plugin(self):
+        """Blocking stays as it is."""
+        self.assertEqual(self.run_setup("--no-plugin"), 1, self.output)
+        self.assertNothingWritten()
+        for block in ("--block", "--changes"):
+            self.start_over()
+            self.assertEqual(self.run_setup("--changes", "yes"), 0, self.output)
+            if block == "--block":
+                self.assertEqual(self.run_setup(block), 0, self.output)
+            self.env.write_text(self.env.read_text().replace("COMPOSE_PROFILES=", "COMPOSE_PROFILES=mine,"))
+            self.assertEqual(self.run_setup("--no-plugin"), 0, self.output)
+            self.assertEqual(self.setting("COMPOSE_PROFILES"), "mine")
+            self.assertEqual(self.setting("PLUGIN_KEY"), "")
+            self.assertEqual(self.setting("PLUGIN_CHANGES"), "")
+            self.assertIn("rm -sf helper", self.calls())
+            self.assertEqual("OK    Blocking is on" in self.output, block == "--block")
+            self.assertEqual((self.dir / "blocking").exists(), block == "--block")
+            self.assertEqual((self.dir / "switch").read_text().strip(), "on")
+        self.assertEqual(self.run_setup("--no-plugin", "--plugin"), 1, self.output)
+
+    def proxy_command(self):
+        return re.search(r"(?s)\ndocker run -d --name crowdsec-for-silo-proxy .*?-bouncer:\S+\n", self.output).group()
+
+    def test_proxy(self):
+        self.assertEqual(self.run_setup("--proxy", "192.168.1.20"), 0, self.output)
+        self.assertEqual(self.setting("LAPI_ADDRESS"), "192.168.1.10")
+        self.assertIn('"192.168.1.20"', self.allowlist.read_text())
+        self.assertIn("bouncers add proxy-192.168.1.20 --key", self.calls())
+        self.assertNotIn("enforce up", self.calls())
+        command = self.proxy_command()
+        self.assertRegex(command, r"-e LAPI_ADDRESS=192\.168\.1\.10 -e LAPI_PORT=8081 -e BOUNCER_KEY=[0-9a-f]{64} ")
+        self.assertNotIn(self.setting("BOUNCER_KEY"), self.output)
+        self.assertEqual(self.run_setup("--proxy", "192.168.1.20"), 0, self.output)
+        self.assertEqual(self.proxy_command(), command)
+        self.assertEqual(self.run_setup("--proxy", "100.64.0.9"), 0, self.output)
+        self.assertNotEqual(self.proxy_command(), command)
+        # This one isn't a LAN address, so it needs the allowlist.
+        self.assertIn('  ip:\n    - "100.64.0.9"\n    - "192.0.2.1"', self.allowlist.read_text())
+
+    def test_proxy_with_questions(self):
+        self.program("check.sh", CHECK + """echo "OK    Bouncer 'proxy-192.168.1.20' at 192.168.1.20"\n""")
+        self.sign_in(ip="203.0.113.7")
+        self.assertEqual(self.run_setup("--proxy", "192.168.1.20", answers=["", "n", "", "", "y"]), 0, self.output)
+        self.assertIn("The proxy is connected", self.output)
+        self.assertNotIn("Turn on blocking?", self.output)
+        self.assertIn('    - "192.168.1.20"\n    - "203.0.113.7"\n', self.allowlist.read_text())
+        self.sign_in(ip="192.168.1.20")
+        self.assertEqual(self.run_setup("--proxy", "192.168.1.20", answers=["", ""]), 0, self.output)
+        self.assertIn("add the proxy to the trusted proxies", self.output)
+
+    def test_bad_proxy_addresses(self):
+        for address in ("", "203.0.113.7", "192.168.1.0/24", "fd00::1", "10.0.0.256", "proxy", "100.128.0.1",
+                        "192.168.1.10", "10.9.9.9"):  # the last two: this machine itself, and no route
+            with self.subTest(address):
+                self.assertEqual(self.run_setup("--proxy", address), 1, self.output)
+                self.assertNothingWritten()
+
     def test_plugin_keeps_other_settings(self):
         self.assertEqual(self.run_setup(), 0, self.output)
         self.env.write_text(self.env.read_text()
@@ -378,13 +450,11 @@ class Setup(unittest.TestCase):
 
     def test_images(self):
         """Changed files need a new tag, or people would keep running the old image."""
-        for image, files in (("bouncer", ("docker-compose.yml", "bouncer/docker-compose.yml")),
-                             ("helper", ("docker-compose.yml",))):
+        for image in ("bouncer", "helper"):
             tag = subprocess.run([ROOT / ".github/images.sh", "tag", image], check=True,
                                  capture_output=True, text=True).stdout.strip()
-            for name in files:
-                self.assertIn(f"image: ghcr.io/jimmy-1990/crowdsec-for-silo-{image}:{tag}\n",
-                              (ROOT / name).read_text(), f"{name}: run .github/images.sh update")
+            self.assertIn(f"image: ghcr.io/jimmy-1990/crowdsec-for-silo-{image}:{tag}\n",
+                          (ROOT / "docker-compose.yml").read_text(), "run .github/images.sh update")
         # A different cscli could change the database in a way that CrowdSec doesn't know.
         crowdsec = re.search(r"^ARG CROWDSEC=(.+)$", (ROOT / "helper/Dockerfile").read_text(), re.M)[1]
         self.assertIn(f"image: {crowdsec}\n", (ROOT / "docker-compose.yml").read_text(),

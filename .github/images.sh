@@ -93,7 +93,7 @@ case "${1-}" in
       sed -i "s#^ARG CROWDSEC=.*#ARG CROWDSEC=$crowdsec#" helper/Dockerfile
     fi
     for name in bouncer helper; do
-      sed -i "s#^\( *image: ghcr.io/.*-$name:\).*#\1$(tag $name)#" docker-compose.yml bouncer/docker-compose.yml
+      sed -i "s#^\( *image: ghcr.io/.*-$name:\).*#\1$(tag $name)#" docker-compose.yml
     done
     grep 'image: ghcr.io' docker-compose.yml
     ;;

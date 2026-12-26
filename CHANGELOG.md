@@ -6,8 +6,16 @@
   helper are now downloaded ready-made, for amd64 and arm64. If that fails, they're still built
   on your machine.
 
-To get it, run `./update.sh`. On a proxy, copy the `bouncer` folder there again, keep its
-`.env`, and run `docker compose up -d`.
+- **Blocking at a reverse proxy is one command**: `./setup.sh --proxy ADDRESS` sets everything up
+  on Silo's machine and prints the command to run on the proxy.
+- **Setup is easier**: it suggests the Silo plugin, prints the steps to add it in Silo, and never
+  bans your own address without you having to edit a file.
+- **`./setup.sh --no-plugin`** removes what the plugin needs. The old instructions left the part that
+  does the blocking running without a use.
+- **A shorter README** with pictures. The rest is in the `docs` folder.
+
+To get it, run `./update.sh`. A proxy that you set up earlier keeps working. To update it, see
+[docs/proxy.md](docs/proxy.md#set-up-before-this-command-existed).
 
 ## v0.4.0
 

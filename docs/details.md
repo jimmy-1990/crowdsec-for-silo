@@ -1,0 +1,150 @@
+# Details
+
+- [What gets banned](#what-gets-banned)
+- [Commands](#commands)
+- [Settings](#settings)
+- [Check it every day](#check-it-every-day)
+- [Real addresses](#real-addresses)
+- [The page in Silo](#the-page-in-silo)
+- [Privacy](#privacy)
+- [Limits](#limits)
+
+## What gets banned
+
+| Rule | Leads to a ban |
+|---|---|
+| `silo-bf` | 10 wrong passwords in quick succession |
+| `silo-slow-bf` | More than 20 wrong passwords that arrive faster than one every 10 minutes |
+
+Both count per address. A ban lasts 4 hours, which is CrowdSec's default. On the page in Silo, you
+can change that, and set the first rule to between 3 and 20 wrong passwords.
+
+For IPv6, `silo-bf-ipv6` and `silo-slow-bf-ipv6` do the same, but count and ban the whole `/64`.
+One internet connection usually has at least that many addresses, so banning just one would be easy
+to get around.
+
+These rules never ban private addresses, such as the ones in your home network.
+
+If you take part in sharing, addresses on CrowdSec's community blocklist are blocked too.
+
+## Commands
+
+If you don't use the page in Silo, run these in the `crowdsec-for-silo` folder. Only the page can
+change how many wrong passwords lead to a ban, and how long a ban lasts.
+
+| To do this | Run |
+|---|---|
+| See who is banned | `docker compose exec crowdsec cscli decisions list` |
+| See what was detected | `docker compose exec crowdsec cscli alerts list` |
+| Unban an address | `docker compose exec crowdsec cscli decisions delete --ip 203.0.113.10` |
+| Ban an address | `docker compose exec crowdsec cscli decisions add --ip 203.0.113.10 --duration 24h` |
+| Turn on blocking | `./setup.sh --block` |
+| Turn off blocking | `docker compose --profile enforce stop bouncer` |
+
+To never ban an address, add it to `crowdsec/parsers/silo-allowlist.yaml`, then run
+`docker compose restart crowdsec`. For IPv6, add the whole `/64` under `cidr`.
+
+## Settings
+
+`setup.sh` never overwrites your settings, so you can run it again at any time. They're in `.env`
+and `crowdsec/parsers/silo-allowlist.yaml`. What you change on the page in Silo is kept by CrowdSec
+itself, and survives updates.
+
+`./setup.sh --help` lists all options, including the ones for installing without questions.
+
+## Check it every day
+
+A Silo update could change its log, and then nothing would be detected anymore, without an error.
+To find out, run the check every day. With `--quiet` it prints only problems, and it exits with 1
+if something is broken. For cron, with your own path:
+
+```
+0 9 * * * /path/to/crowdsec-for-silo/check.sh --quiet
+```
+
+Cron only tells you if it can send mail. Otherwise, run it from a monitoring tool.
+
+In Silo's log settings, keep the level at info or debug, and keep `apiv2` and `apiv2 request` off
+the quiet list. Either setting can hide the lines that this depends on.
+
+## Real addresses
+
+Guessing is only detected if Silo sees the visitor's own address. There are two ways to lose it.
+
+**A reverse proxy that Silo doesn't know.** Silo then sees the proxy's address for everyone. Add
+the proxy to Silo's trusted proxies.
+
+**Visitors who connect directly over IPv6.** Docker networks have IPv6 off by default, but
+published ports still accept it. Docker then passes those visitors on from its own address, which is
+private, so guessing from there is never detected.
+
+If `check.sh` tells you about IPv6, add this to the end of Silo's own compose file, not the one
+here. It needs Docker 27 or newer.
+
+```yaml
+networks:
+  default:
+    enable_ipv6: true
+```
+
+Then run `docker compose down` and `docker compose up -d` in Silo's folder. You don't need this if
+your server has no public IPv6 address, or your router blocks incoming IPv6.
+
+## The page in Silo
+
+- It lists the bans from the rules here and the ones you added by hand, not the community blocklist,
+  which holds thousands of addresses.
+- Addresses from `silo-allowlist.yaml` are listed too, but only that file can change them.
+- It refuses to ban private addresses, ranges, and addresses that are never banned.
+- While blocking is off and no proxy blocks either, a ban from the page is listed but blocks nobody.
+- `./check.sh` checks more than the page does, such as whether Silo sees real addresses.
+
+**How it works.** The plugin asks a small helper, which `setup.sh` starts next to CrowdSec. Silo can
+reach it, other machines can't. The helper can't use Docker or change the firewall. If you allow
+changes, the part that does the blocking also runs while blocking is off, so that the page can turn
+it on. Until then, it adds nothing to the firewall.
+
+**The connection code** contains the helper's address and a key. It's made from `.env` and stays
+the same when you update. It only changes if you change `HELPER_ADDRESS`, `HELPER_PORT` or
+`PLUGIN_KEY` there. Then run `./setup.sh --plugin` for the new one.
+
+**Updates.** Silo checks for a new version once a day and installs it. To be asked first, change
+"Update automatically" in the plugin's settings. If you installed the plugin by uploading its file,
+it doesn't update: uninstall it, then add it [as in the README](../README.md#2-add-the-page-to-silo).
+That clears its settings.
+
+**From v0.1.0.** A plugin that you set up with v0.1.0 only shows the bans. For the rest, run
+`./update.sh`, then `./setup.sh --plugin`, and paste the new code into the plugin's settings.
+
+**Removing it.** Uninstall it in Silo, then run `./setup.sh --no-plugin`. Blocking stays as it is.
+Addresses that you added on the page are still never banned. To see them, run
+`docker compose exec crowdsec cscli allowlists inspect silo`.
+
+Like any Silo plugin, it runs with the same access as Silo itself.
+
+## Privacy
+
+By default, CrowdSec registers with its central service. It may send it the address, the time and
+the rule for each attack it sees, and gets the community blocklist in return. `setup.sh` asks about
+this before CrowdSec first starts.
+
+To turn it off later, set `DISABLE_ONLINE_API=true` in `.env`, then run `docker compose up -d`. You
+then go without the community blocklist.
+
+## Limits
+
+- **Blocking only works on the machine that visitors connect to.** Behind a reverse proxy on another
+  machine, [block there](proxy.md). Behind Cloudflare's proxy or a tunnel, guessing is detected but
+  can't be blocked with this.
+- **A ban counts for the whole machine**, not only for Silo. On a reverse proxy, that includes your
+  other sites.
+- **Bans on a range that you add yourself don't fully work.** The firewall bouncer
+  [can't block ranges](https://github.com/crowdsecurity/cs-firewall-bouncer/issues/396). It only
+  blocks the first address, or the first `/64` for IPv6. Bans from the rules above aren't affected.
+- **Only Silo's own sign-in (API v2) is covered.** Jellyfin-compatible and Audiobookshelf sign-ins
+  aren't.
+- **Silo Direct** hasn't been tested.
+- **CrowdSec can read container details**, including environment variables. It reaches Docker
+  through a proxy that only allows reading.
+- **After removing everything**, an empty firewall table, `crowdsec6-silo`, stays until the next
+  reboot if blocking was on. It blocks nothing.

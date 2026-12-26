@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Follow the README on fresh Docker hosts, then guess passwords from outside.
+"""Follow the instructions on fresh Docker hosts, then guess passwords from outside.
 
 One host runs Silo, the other a reverse proxy. Both are containers, so blocking uses a
 real firewall and real published ports without touching the firewall of this machine.
@@ -24,14 +24,14 @@ ROUTER = f"{NAME}-router"
 # Visitors come through a router, like real ones. On the host's own network, a ban would
 # also drop their IPv6 neighbour lookups and hide a missing firewall rule.
 VISITORS = f"{NAME}-visitors"
-# Between the proxy and Silo. These addresses aren't private ones, so check.sh should warn
-# that the API isn't on a private address and that the proxy could get banned.
+# Between the proxy and Silo. Private addresses like those of some VPNs, which CrowdSec
+# doesn't leave alone by itself.
 LINK = f"{NAME}-link"
-LINK_SILO, LINK_PROXY = "198.18.80.2", "198.18.80.4"
+LINK_SILO, LINK_PROXY = "100.127.80.2", "100.127.80.4"
 NETWORKS = {
     NAME: ("198.18.78.0/24", "2001:db8:78::/64"),
     VISITORS: ("198.18.79.0/24", "2001:db8:79::/48"),
-    LINK: ("198.18.80.0/24", "2001:db8:80::/64"),
+    LINK: ("100.127.80.0/24", "2001:db8:80::/64"),
 }
 # Where visitors connect: host, port
 PUBLISHED = (NAME, 8090)  # forward path through the firewall
@@ -39,7 +39,7 @@ DIRECT = (NAME, 8092)  # input path
 PROXIED = (PROXY, 80)
 ADDRESSES = {NAME: ("198.18.78.2", "2001:db8:78::2"), PROXY: ("198.18.78.4", "2001:db8:78::4")}
 
-# Like Silo's own compose file, with IPv6 turned on the way the README says.
+# Like Silo's own compose file, with IPv6 turned on the way docs/details.md says.
 SILO = """name: silo-stack
 services:
   silo:
@@ -104,11 +104,11 @@ class Install(unittest.TestCase):
                  "docker run -d --network host -v /app/test:/test:ro python:3-alpine"
                  f" python /test/stand_in.py {DIRECT[1]}")
         cls.silo(SILO + IPV6)
-        # From here on, the README.
+        # From here on, the instructions in README.md and docs/proxy.md.
         cls.setup_output = cls.setup([
             ("Take part?", "n"),
             ("Use the plugin?", "n"),
-            ("Press Enter", lambda: cls.guess("198.18.79.9", times=1) or ""),
+            ("Press Enter", lambda _: cls.guess("198.18.79.9", times=1) or ""),
             ("Is that your own address?", "y"),
             ("Turn on blocking?", "n"),
         ])
@@ -140,10 +140,10 @@ class Install(unittest.TestCase):
         return docker("exec", "-i", name, "sh", "-c", command, **options)
 
     @classmethod
-    def setup(cls, answers):
+    def setup(cls, answers, *args):
         """Run setup.sh in a terminal and answer its questions, in this order."""
         master, terminal = pty.openpty()
-        done = subprocess.Popen(["docker", "exec", "-it", NAME, "./setup.sh"],
+        done = subprocess.Popen(["docker", "exec", "-it", NAME, "./setup.sh", *args],
                                 stdin=terminal, stdout=terminal, stderr=terminal)
         os.close(terminal)
         output = asked = ""
@@ -159,7 +159,7 @@ class Install(unittest.TestCase):
             asked += new
             if answers and answers[0][0] in asked and asked.endswith((": ", "] ")):
                 answer = answers.pop(0)[1]
-                os.write(master, ((answer if isinstance(answer, str) else answer()) + "\n").encode())
+                os.write(master, ((answer if isinstance(answer, str) else answer(output)) + "\n").encode())
                 asked = ""
         os.close(master)
         if done.wait() or answers:
@@ -195,6 +195,12 @@ class Install(unittest.TestCase):
                                "--network", VISITORS, flag, address,
                                "-e", f"URL=http://{host}:{port}", "alpine:3.22",
                                "sh", "-c", route + command], capture_output=True, text=True)
+
+    def docker_image_for(self, name):
+        """Until main has published the bouncer's image, make one from the files here."""
+        image = self.host("sed -n 's/^ *image: \\(.*-bouncer:.*\\)/\\1/p' docker-compose.yml").strip()
+        self.copy(name, "bouncer\n")
+        self.host(f"docker pull -q {image} || docker build -t {image} bouncer", name)
 
     def reaches(self, address, target=PUBLISHED):
         return self.visitor(address, target, "wget -q -T 3 -O /dev/null $URL/").returncode == 0
@@ -334,6 +340,10 @@ class Install(unittest.TestCase):
             status = self.plugin_status(output)
             self.assertEqual((status["blocking"], status["bouncers"][0]["connected"]), ("", False))
             self.assertFalse(self.plugin_change(output, action="block"))
+        with self.subTest("removing the plugin"):
+            self.host("./setup.sh --changes yes && ./setup.sh --no-plugin; true")
+            self.assertNotIn("helper", self.check())
+            self.assertEqual(self.host("docker compose --profile plugin ps -aq helper"), "")
         with self.subTest("removing it, then all in one go on a new install"):
             self.host("docker compose --profile '*' down -v")
             self.assertEqual(self.host("docker ps -aq --filter label=com.docker.compose.project=crowdsec-for-silo"), "")
@@ -366,27 +376,28 @@ class Install(unittest.TestCase):
         self.host("cd /web && docker compose up -d", PROXY)
         self.wait(lambda: self.reaches("198.18.79.21", PROXIED))
 
-        # The README, on the Silo machine. Left out at first: allowlisting the proxy.
-        self.host(f"sed -i s/^LAPI_ADDRESS=.*/LAPI_ADDRESS={LINK_SILO}/ .env")
-        self.host("docker compose up -d")
-        self.wait(lambda: "OK    CrowdSec is running" in self.check())
-        self.assertIn(f"WARN  CrowdSec's API is open on {LINK_SILO}:8081", self.check())
-        key = self.host("docker compose exec -T crowdsec cscli bouncers add proxy -o raw").strip()
-        self.assertIn("FAIL  Bouncer 'proxy' has never connected", self.check())
-        # On the proxy
-        self.copy(PROXY, "bouncer\n")
-        self.host("cd bouncer && cp .env.example .env && chmod 600 .env &&"
-                  f"sed -i -e 's|^LAPI_ADDRESS=.*|LAPI_ADDRESS={LINK_SILO}|'"
-                  f" -e 's|^BOUNCER_KEY=.*|BOUNCER_KEY={key}|' .env &&"
-                  "docker compose up -d", PROXY)
-        self.wait(lambda: f"OK    Bouncer 'proxy' at {LINK_PROXY}" in self.check())
-
-        warning = f"WARN  The proxy's address, {LINK_PROXY}, could get banned"
-        self.assertIn(warning, self.check())
-        self.host(f"""sed -i '/192.0.2.1/a\\    - "{LINK_PROXY}"' crowdsec/parsers/silo-allowlist.yaml""")
-        self.host("docker compose restart crowdsec")
-        self.wait(lambda: f"OK    Bouncer 'proxy' at {LINK_PROXY}" in self.check())
-        self.assertNotIn(warning, self.check())
+        # docs/proxy.md
+        def on_proxy(output):
+            self.host(re.search(r"(?s)\ndocker rm -f .*?-bouncer:\S+", output).group().replace("\r", ""), PROXY)
+            return ""
+        # Until someone runs the command there, it says that the proxy isn't connected.
+        output = self.host(f"./setup.sh --no-input --proxy {LINK_PROXY}; true")
+        self.assertIn(f"FAIL  Bouncer 'proxy-{LINK_PROXY}' has never connected", output)
+        self.docker_image_for(PROXY)
+        output = self.setup([
+            ("Press Enter", on_proxy),
+            ("Press Enter", lambda _: self.guess("198.18.79.8", PROXIED, times=1) or ""),
+            ("Is that your own address?", "y"),
+        ], "--proxy", LINK_PROXY)
+        self.assertIn("The proxy is connected", output)
+        self.assertIn("The wrong password came from 198.18.79.8.", output)
+        self.assertIn(f"OK    Bouncer 'proxy-{LINK_PROXY}' at {LINK_PROXY}", output)
+        self.assertNotIn("could get banned", output)
+        self.assertNotIn("API is open", output)
+        self.assertNotIn("FAIL", output)
+        allowlist = self.host("cat crowdsec/parsers/silo-allowlist.yaml")
+        for address in (LINK_PROXY, "198.18.79.8"):
+            self.assertEqual(allowlist.count(f'"{address}"'), 1)
 
         self.assertBlocksGuessing([
             ("198.18.79.20", "198.18.79.20", "198.18.79.21"),
@@ -401,11 +412,15 @@ class Install(unittest.TestCase):
             self.host("docker compose --profile enforce up -d --build")
             self.addCleanup(self.host, "docker compose --profile enforce rm -sf bouncer")
             self.wait(lambda: "OK    Blocking is on" in self.check())
-        with self.subTest("revoke the key"):
-            self.host("docker compose exec -T crowdsec cscli bouncers delete proxy")
+        with self.subTest("running it again keeps the proxy connected"):
+            self.host(f"./setup.sh --no-input --proxy {LINK_PROXY}; true")
+            self.wait(lambda: f"OK    Bouncer 'proxy-{LINK_PROXY}'" in self.check())
+        with self.subTest("stop blocking there"):
+            self.host("docker rm -f crowdsec-for-silo-proxy", PROXY)
+            self.host(f"docker compose exec -T crowdsec cscli bouncers delete proxy-{LINK_PROXY}")
             self.host("docker compose restart crowdsec")
             self.wait(lambda: "OK    Blocking is on" in self.check())
-            self.assertNotIn("Bouncer 'proxy'", self.check())
+            self.assertNotIn("Bouncer 'proxy", self.check())
 
 
 if __name__ == "__main__":
