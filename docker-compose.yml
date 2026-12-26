@@ -65,7 +65,7 @@ services:
   # It has no access to Docker or to the firewall.
   helper:
     profiles: [plugin]
-    image: ghcr.io/jimmy-1990/crowdsec-for-silo-helper:v1.8.3-2ec57b7bf225
+    image: ghcr.io/jimmy-1990/crowdsec-for-silo-helper:v1.8.3-45e316436627
     build: ./helper # only if that can't be downloaded
     restart: unless-stopped
     init: true

@@ -21,6 +21,8 @@ const (
 	// A bouncer asks for bans every 10 seconds. check.sh uses the same limit.
 	connectedFor = 5 * time.Minute
 	timeout      = 8 * time.Second // the plugin waits 10
+	// How long to keep trying while CrowdSec reloads, which it does for new limits.
+	reloadTime = 4 * time.Second
 )
 
 type crowdsec struct {
@@ -88,14 +90,30 @@ func (c *crowdsec) status(ctx context.Context) (*status, error) {
 
 // do runs cscli. It never goes through a shell.
 func (c *crowdsec) do(ctx context.Context, args ...string) error {
-	_, err := output(exec.CommandContext(ctx, c.cscli[0], append(slices.Clone(c.cscli[1:]), args...)...))
+	_, err := c.call(ctx, args...)
 	return err
+}
+
+// call runs cscli. While CrowdSec reloads, it takes no connections, or rejects every login for
+// a moment. Nothing was done then, so it's safe to try again.
+func (c *crowdsec) call(ctx context.Context, args ...string) ([]byte, error) {
+	for until := time.Now().Add(reloadTime); ; {
+		out, err := output(exec.CommandContext(ctx, c.cscli[0], append(slices.Clone(c.cscli[1:]), args...)...))
+		if err == nil || time.Now().After(until) ||
+			!strings.Contains(err.Error(), "incorrect Username or Password") && !strings.Contains(err.Error(), "connection refused") {
+			return out, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, err
+		case <-time.After(300 * time.Millisecond):
+		}
+	}
 }
 
 // run asks cscli for JSON.
 func (c *crowdsec) run(ctx context.Context, into any, args ...string) error {
-	args = append(append(slices.Clone(c.cscli[1:]), args...), "-o", "json")
-	out, err := output(exec.CommandContext(ctx, c.cscli[0], args...))
+	out, err := c.call(ctx, append(slices.Clone(args), "-o", "json")...)
 	if err != nil {
 		return err
 	}

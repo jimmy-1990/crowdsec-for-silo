@@ -220,6 +220,14 @@ func TestAgainstCrowdSec(t *testing.T) {
 		t.Errorf("longer bans: %s", resp.GetBody())
 	}
 	mustContain(t, show(), "the first ban lasts 4 hours, the second 1 day, and every one after that 7 days", " checked>")
+	// The next change has to work even while CrowdSec reloads.
+	docker(t, "exec", id, "kill", "-HUP", "1")
+	time.Sleep(700 * time.Millisecond)
+	for range 8 {
+		if page := change("unban", "203.0.113.41"); strings.Contains(page, `role="alert"`) {
+			t.Errorf("while CrowdSec reloads:\n%s", page)
+		}
+	}
 	cscli("decisions", "add", "--ip", "203.0.113.40", "--reason", "local/silo-bf")
 	if page := change("unban", "203.0.113.40"); strings.Contains(page, "Unbanned in Silo") || !strings.Contains(page, "Banned now: 1") {
 		t.Errorf("after unbanning:\n%s", page)
