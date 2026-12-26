@@ -98,6 +98,27 @@ func TestChanges(t *testing.T) {
 	}
 }
 
+// CrowdSec reloads after new limits. A change right after that has to work, too.
+func TestWhileReloading(t *testing.T) {
+	for problem, tries := range map[string]int{
+		`Delete "http://crowdsec:8080/v1/decisions": API error: incorrect Username or Password`: 3,
+		"dial tcp 172.21.0.3:8080: connect: connection refused":                                 3,
+		"something else": 1,
+	} {
+		lines := 5
+		c, dir := fake(t, &lines)
+		script := "#!/bin/sh\ncd \"" + dir + "\"\necho x >> tries\n[ $(wc -l < tries) -ge 3 ] || { echo '" + problem + "' >&2; exit 1; }\n"
+		if err := os.WriteFile(filepath.Join(dir, "cscli"), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		err := c.change(t.Context(), change{Action: "unban", Address: "203.0.113.50"})
+		made, _ := os.ReadFile(filepath.Join(dir, "tries"))
+		if got := strings.Count(string(made), "x"); got != tries || (err == nil) != (tries == 3) {
+			t.Errorf("%s: %d tries, %v", problem, got, err)
+		}
+	}
+}
+
 func TestRefuses(t *testing.T) {
 	refused := map[change]string{
 		{Action: "ban", Address: "203.0.113.50", Seconds: 59}:                 "a minute to a year",
