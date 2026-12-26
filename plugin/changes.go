@@ -61,6 +61,13 @@ func (s *server) change(ctx context.Context, user int, req *pluginv1.HandleHTTPR
 		n, _ := strconv.Atoi(form.Get(name)) // the helper refuses 0
 		return n
 	}
+	if form.Get("action") == "find" {
+		v, err := s.find(ctx, user, form.Get("token"), form.Get("request"))
+		if err != nil {
+			return s.show(ctx, user, page{Error: err.Error()})
+		}
+		return s.show(ctx, user, page{Found: v})
+	}
 	want := change{form.Get("action"), strings.TrimSpace(form.Get("address")), number("seconds"), number("attempts"), nil}
 	if form.Has("can_lengthen") { // a browser leaves out a box that isn't ticked
 		longer := form.Get("longer") == "yes"
@@ -75,38 +82,75 @@ func (s *server) change(ctx context.Context, user int, req *pluginv1.HandleHTTPR
 }
 
 func (s *server) makeChange(ctx context.Context, user int, token string, want change) error {
+	to, err := s.formSettings(user, token)
+	if err != nil {
+		return err
+	}
+	_, err = to.send(ctx, "change", http.StatusNoContent, want)
+	return err
+}
+
+// visitor is whoever has the page open, as Silo sees them. See visitor in helper/visitor.go.
+type visitor struct {
+	Address string `json:"address"`
+	Private bool   `json:"private"`
+	Shared  bool   `json:"shared"` // from a VPN such as Tailscale
+	Listed  string `json:"listed"` // what already covers it on the never-ban list
+}
+
+// find asks for the address that made the request with this ID. The page's script gets the ID
+// from Silo's answer to it.
+func (s *server) find(ctx context.Context, user int, token, request string) (*visitor, error) {
+	to, err := s.formSettings(user, token)
+	if err != nil {
+		return nil, err
+	}
+	answer, err := to.send(ctx, "find", http.StatusOK, map[string]string{"request": request})
+	if err != nil {
+		return nil, err
+	}
+	var v visitor
+	if err := json.Unmarshal(answer, &v); err != nil || v.Address == "" {
+		return nil, errors.New("The plugin can't read the helper's answer. One of them may need an update: run ./update.sh in the crowdsec-for-silo folder")
+	}
+	return &v, nil
+}
+
+// formSettings are for a form that this user really sent from the page.
+func (s *server) formSettings(user int, token string) (settings, error) {
 	code := s.code.Load()
 	if code == nil || *code == "" {
-		return errors.New("Nothing was changed, because the plugin isn't set up")
+		return settings{}, errors.New("Nothing was changed, because the plugin isn't set up")
 	}
 	to, err := parseCode(*code)
 	if err != nil {
-		return err
+		return settings{}, err
 	}
 	if !to.validToken(token, user, time.Now()) {
-		return errors.New("Nothing was changed, because this page was open for too long. Try again")
+		return settings{}, errors.New("Nothing was changed, because this page was open for too long. Try again")
 	}
-	return to.change(ctx, want)
+	return to, nil
 }
 
-func (s settings) change(ctx context.Context, want change) error {
-	body, err := json.Marshal(want)
+// send returns the helper's answer if it has the wanted HTTP status.
+func (s settings) send(ctx context.Context, path string, want int, what any) ([]byte, error) {
+	body, err := json.Marshal(what)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	status, answer, err := s.askHelper(ctx, http.MethodPost, "change", bytes.NewReader(body))
+	status, answer, err := s.askHelper(ctx, http.MethodPost, path, bytes.NewReader(body))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	switch status {
-	case http.StatusNoContent:
-		return nil
+	case want:
+		return answer, nil
 	case http.StatusUnprocessableEntity:
-		return errors.New(cmp.Or(strings.TrimSpace(string(answer)), "The helper refused that"))
+		return nil, errors.New(cmp.Or(strings.TrimSpace(string(answer)), "The helper refused that"))
 	case http.StatusForbidden:
-		return errors.New("Nothing was changed, because changes from this page are off. To turn them on, run ./setup.sh --changes yes in the crowdsec-for-silo folder")
+		return nil, errors.New("Nothing was changed, because changes from this page are off. To turn them on, run ./setup.sh --changes yes in the crowdsec-for-silo folder")
 	}
-	return fmt.Errorf("The helper answered with HTTP status %d. It may need an update: run ./update.sh in the crowdsec-for-silo folder", status)
+	return nil, fmt.Errorf("The helper answered with HTTP status %d. It may need an update: run ./update.sh in the crowdsec-for-silo folder", status)
 }
 
 // token goes into every form. Another website can make an admin's browser send a form to

@@ -22,6 +22,7 @@
   td:first-child { overflow-wrap: anywhere; }
   .note { color: #a4a4ae; font-size: .9rem; }
   form { display: flex; flex-wrap: wrap; gap: .5rem; align-items: end; margin: .75rem 0; }
+  form[hidden] { display: none; }
   td form { margin: 0; justify-content: end; }
   label { display: grid; gap: .25rem; color: #a4a4ae; font-size: .9rem; }
   input, select, button { box-sizing: border-box; min-height: 2.5rem; padding: .4rem .75rem; border: 1px solid #4b4b55; border-radius: 4px; background: #1c1c20; color: #e8e8ec; font: inherit; }
@@ -44,6 +45,25 @@
 {{- else if .Done}}
   <p class="status good" role="status">{{.Done}}</p>
 {{- end}}
+{{- with .Found}}
+  <div class="status" role="status" id="found">
+{{- if .Private}}
+    Silo sees you at {{.Address}}. That's a private address, and those are never banned, so there's nothing to add.
+    <p class="note">If you aren't on your server's own network right now, Silo doesn't see where visitors really come from, and guessing can't be detected. To find out more, run <code>./check.sh</code> in the crowdsec-for-silo folder.</p>
+{{- else if .Listed}}
+    Silo sees you at {{.Address}}. That's already never banned{{if ne .Listed .Address}}, because {{.Listed}} is on the list{{end}}.
+{{- else}}
+    Silo sees you at {{.Address}}.{{if .Shared}} That's an address from a VPN such as Tailscale, or from a provider that shares addresses.{{end}}
+    <form method="post" action="change">
+      <input type="hidden" name="token" value="{{$.Token}}">
+      <input type="hidden" name="action" value="allow">
+      <input type="hidden" name="address" value="{{.Address}}">
+      <button>Never ban {{.Address}}</button>
+    </form>
+    <p class="note">Only add it if it's your own. If it belongs to a reverse proxy or a VPN that others use too, all of them could guess passwords without getting banned. Many home connections get a new address now and then. If yours does, add the new one and remove this one.</p>
+{{- end}}
+  </div>
+{{- end}}
 {{- if not .Configured}}
   <p class="status bad">Not set up yet. Paste the connection code from setup.sh into this plugin's settings.</p>
 {{- else if .Problem}}
@@ -65,7 +85,7 @@
     <input type="hidden" name="action" value="block">
     <button>Turn on blocking</button>
   </form>
-  <p class="note">First check that your own address is under "Never banned", so you can't lock yourself out. This blocks at this machine's firewall, so it can't stop visitors who come through a proxy on another machine or a tunnel.</p>
+  <p class="note">First check that your own address is under "Never banned", so you can't lock yourself out.{{if .CanFind}} There's a button for that there.{{end}} This blocks at this machine's firewall, so it can't stop visitors who come through a proxy on another machine or a tunnel.</p>
 {{- else if .CanChange}}
   <p class="note">To turn blocking on and off here, run {{if not .Limits}}<code>./update.sh</code> and then {{end}}<code>./setup.sh --changes yes</code> once more in the crowdsec-for-silo folder.</p>
 {{- end}}
@@ -135,6 +155,16 @@
       <input name="address" type="text" required autocomplete="off" autocapitalize="off" spellcheck="false"{{if eq .Entered.Action "allow"}} value="{{.Entered.Address}}"{{end}}></label>
     <button>Add</button>
   </form>
+{{- if .CanFind}}
+  <form method="post" action="change" id="find" hidden>
+    <input type="hidden" name="token" value="{{.Token}}">
+    <input type="hidden" name="action" value="find">
+    <input type="hidden" name="request">
+    <button>Find my address</button>
+  </form>
+{{- else}}
+  <p class="note">To add the address you're using right now without typing it, run <code>./update.sh</code> in the crowdsec-for-silo folder.</p>
+{{- end}}
 {{- end}}
   <p class="note">The rules never ban private addresses, such as the ones on your LAN.</p>
 {{- end}}
@@ -202,9 +232,24 @@
       i === document.activeElement || (i.type === 'text' ? i.value !== '' :
         i.type === 'number' ? i.value !== i.defaultValue :
         i.type === 'checkbox' ? i.checked !== i.defaultChecked : !i.selectedOptions[0].defaultSelected));
-    if (typing) fetch('status').catch(() => {}); else location.replace('status');
+    if (typing || document.getElementById('found')) fetch('status').catch(() => {}); else location.replace('status');
   }, 60000);
   addEventListener('submit', () => clearInterval(timer));
+  // Silo doesn't tell plugins where a visitor comes from, but it logs that for every request,
+  // with an ID that's also in its answer. So this makes a request and passes on the ID.
+  const find = document.getElementById('find');
+  if (find) {
+    find.hidden = false;
+    find.addEventListener('submit', async event => {
+      event.preventDefault();
+      const button = find.querySelector('button');
+      button.disabled = true;
+      button.textContent = 'Looking for it…';
+      const answer = await fetch('status', {cache: 'no-store'}).catch(() => null);
+      find.elements.request.value = answer?.headers.get('X-Request-ID') ?? '';
+      find.submit();
+    });
+  }
 </script>
 </body>
 </html>

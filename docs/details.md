@@ -104,6 +104,8 @@ your server has no public IPv6 address, or your router blocks incoming IPv6.
 - It lists the bans from the rules here and the ones you added by hand, not the community blocklist,
   which holds thousands of addresses.
 - Addresses from `silo-allowlist.yaml` are listed too, but only that file can change them.
+- **Find my address** shows the address that Silo sees you at, and offers to never ban it. If that isn't
+  your own address but your reverse proxy's, don't add it: see [Real addresses](#real-addresses).
 - It refuses to ban private addresses, ranges, and addresses that are never banned.
 - While blocking is off and no proxy blocks either, a ban from the page is listed but blocks nobody.
 - `./check.sh` checks more than the page does, such as whether Silo sees real addresses.
@@ -112,6 +114,9 @@ your server has no public IPv6 address, or your router blocks incoming IPv6.
 reach it, other machines can't. The helper can't use Docker or change the firewall. If you allow
 changes, the part that does the blocking also runs while blocking is off, so that the page can turn
 it on. Until then, it adds nothing to the firewall.
+
+Silo doesn't tell plugins where a visitor comes from. For **Find my address**, the page makes a request
+to Silo, and CrowdSec's container looks up that request in Silo's log. No other website is asked.
 
 **The connection code** contains the helper's address and a key. It's made from `.env` and stays
 the same when you update. It only changes if you change `HELPER_ADDRESS`, `HELPER_PORT` or

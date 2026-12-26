@@ -152,7 +152,7 @@ func TestProblems(t *testing.T) {
 
 func TestKey(t *testing.T) {
 	var problem error
-	handler := newHandler("right", false, func(context.Context) (*status, error) { return &status{}, problem }, nil)
+	handler := newHandler("right", false, func(context.Context) (*status, error) { return &status{}, problem }, nil, nil)
 	ask := func(method, path, authorization string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, path, nil)
 		req.Header.Set("Authorization", authorization)

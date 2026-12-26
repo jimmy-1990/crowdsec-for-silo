@@ -70,7 +70,7 @@ def line(case, when, i=0):
     ts = when.isoformat(timespec="milliseconds")
     if case.fmt == "json":
         return json.dumps({"time": ts, "level": "INFO", "msg": "apiv2 request",
-                           "operation_id": case.op, "status": case.status,
+                           "request_id": case.rid, "operation_id": case.op, "status": case.status,
                            "client_ip": case.address(i)}, separators=(",", ":"))
     return (f'time={ts} level=INFO msg="apiv2 request" component=apiv2 request_id={case.rid} '
             f'api_major=2 operation_id={case.op} method=POST path_pattern=/api/v2/auth/login '

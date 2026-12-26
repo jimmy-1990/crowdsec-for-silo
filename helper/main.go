@@ -38,10 +38,11 @@ type status struct {
 	Limits *limits `json:"limits"`
 	// on, off, or empty if it can't be switched.
 	Blocking string `json:"blocking"`
-	Changes  bool   `json:"changes"` // whether the plugin can make changes
+	Changes  bool   `json:"changes"`  // whether the plugin can make changes
+	CanFind  bool   `json:"can_find"` // helpers before v0.5.0 don't know find
 }
 
-func newHandler(key string, changes bool, getStatus func(context.Context) (*status, error), makeChange func(context.Context, change) error) http.Handler {
+func newHandler(key string, changes bool, getStatus func(context.Context) (*status, error), makeChange func(context.Context, change) error, find func(context.Context, string) (*visitor, error)) http.Handler {
 	want := sha256.Sum256([]byte(key))
 	withKey := func(next http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
@@ -58,6 +59,32 @@ func newHandler(key string, changes bool, getStatus func(context.Context) (*stat
 		log.Print(err)
 		http.Error(w, "CrowdSec isn't answering", http.StatusBadGateway)
 	}
+	failed := func(w http.ResponseWriter, err error) {
+		var problem refusal
+		if errors.As(err, &problem) {
+			http.Error(w, string(problem), http.StatusUnprocessableEntity)
+			return
+		}
+		noCrowdSec(w, err)
+	}
+	// Reads what the plugin sent, or answers that it can't.
+	accept := func(w http.ResponseWriter, r *http.Request, to any) bool {
+		if !changes {
+			http.Error(w, "changes are off", http.StatusForbidden)
+			return false
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(to); err != nil {
+			http.Error(w, "not a change", http.StatusBadRequest)
+			return false
+		}
+		return true
+	}
+	answer := func(w http.ResponseWriter, what any) {
+		w.Header().Set("Content-Type", "application/json")
+		if err := json.NewEncoder(w).Encode(what); err != nil {
+			log.Print(err)
+		}
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(http.ResponseWriter, *http.Request) {})
 	mux.HandleFunc("GET /v1/status", withKey(func(w http.ResponseWriter, r *http.Request) {
@@ -66,31 +93,33 @@ func newHandler(key string, changes bool, getStatus func(context.Context) (*stat
 			noCrowdSec(w, err)
 			return
 		}
-		s.Changes = changes
-		w.Header().Set("Content-Type", "application/json")
-		if err := json.NewEncoder(w).Encode(s); err != nil {
-			log.Print(err)
-		}
+		s.Changes, s.CanFind = changes, true
+		answer(w, s)
 	}))
 	mux.HandleFunc("POST /v1/change", withKey(func(w http.ResponseWriter, r *http.Request) {
-		if !changes {
-			http.Error(w, "changes are off", http.StatusForbidden)
-			return
-		}
 		var c change
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&c); err != nil {
-			http.Error(w, "not a change", http.StatusBadRequest)
+		if !accept(w, r, &c) {
 			return
 		}
-		var problem refusal
-		switch err := makeChange(r.Context(), c); {
-		case errors.As(err, &problem):
-			http.Error(w, string(problem), http.StatusUnprocessableEntity)
-		case err != nil:
-			noCrowdSec(w, err)
-		default:
-			w.WriteHeader(http.StatusNoContent)
+		if err := makeChange(r.Context(), c); err != nil {
+			failed(w, err)
+			return
 		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	mux.HandleFunc("POST /v1/find", withKey(func(w http.ResponseWriter, r *http.Request) {
+		var want struct {
+			Request string `json:"request"`
+		}
+		if !accept(w, r, &want) {
+			return
+		}
+		v, err := find(r.Context(), want.Request)
+		if err != nil {
+			failed(w, err)
+			return
+		}
+		answer(w, v)
 	}))
 	return mux
 }
@@ -109,7 +138,7 @@ func main() {
 	}()
 	server := &http.Server{
 		Addr:              ":8080",
-		Handler:           newHandler(key, os.Getenv("PLUGIN_CHANGES") == "yes", c.status, c.change),
+		Handler:           newHandler(key, os.Getenv("PLUGIN_CHANGES") == "yes", c.status, c.change, c.find),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      30 * time.Second,

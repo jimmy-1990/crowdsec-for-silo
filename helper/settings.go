@@ -19,6 +19,8 @@ const (
 	appliedFile  = "applied"  // what CrowdSec uses now
 	blockingFile = "blocking" // on or off, what the plugin wants
 	bouncerFile  = "bouncer"  // on or off, what it is now. Missing if the bouncer isn't running.
+	wantedFile   = "wanted"   // the request whose visitor the plugin wants to know, see find
+	foundFile    = "found"    // that request again, and the visitor's address
 )
 
 const (

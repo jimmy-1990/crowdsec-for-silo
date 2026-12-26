@@ -4,6 +4,8 @@
 
 - **Longer bans for whoever comes back**: turn this on in the Silo plugin, and someone who's banned
   again within 30 days is banned for a day, then for a week. It's off until you turn it on.
+- **Never ban your own address with a button**: **Find my address** in the Silo plugin shows the address
+  that Silo sees you at, and offers to add it to the never-ban list.
 - **Nothing is built on your machine anymore**: the part that does the blocking and the plugin's
   helper are now downloaded ready-made, for amd64 and arm64. If that fails, they're still built
   on your machine.

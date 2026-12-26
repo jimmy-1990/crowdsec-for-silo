@@ -20,7 +20,7 @@ const editable = `{"reading":{"lines":1,"unread":0,"last":null},"bouncers":[%s],
 	{"address":"203.0.113.9","scenario":"Added in Silo","manual":true,"seconds":60},
 	{"address":"203.0.113.9","scenario":"local/silo-bf","manual":false,"seconds":3600}],
 	"never":[{"address":"203.0.113.7","from":""},{"address":"192.0.2.9","from":"silo-allowlist.yaml"}],
-	"never_problem":"","limits":{"attempts":10,"seconds":14400},"blocking":"off","changes":%t}`
+	"never_problem":"","limits":{"attempts":10,"seconds":14400},"blocking":"off","changes":%t,"can_find":true}`
 
 // changeable is a plugin with a helper that answers changes like this, and what it got.
 func changeable(t *testing.T, status int, answer string) (*server, *[]string) {
@@ -33,7 +33,7 @@ func changeable(t *testing.T, status int, answer string) (*server, *[]string) {
 		switch r.Method + " " + r.URL.Path {
 		case "GET /v1/status":
 			_, _ = fmt.Fprintf(w, editable, "", true)
-		case "POST /v1/change":
+		case "POST /v1/change", "POST /v1/find":
 			body, _ := io.ReadAll(r.Body)
 			*got = append(*got, string(body))
 			w.WriteHeader(status)
@@ -143,6 +143,54 @@ func TestLongerBans(t *testing.T) {
 		if len(*got) != 1 || (*got)[0] != `{"action":"limits","seconds":14400,"attempts":7,"longer":`+sent+`}` {
 			t.Errorf("ticked %q: sent %q", ticked, *got)
 		}
+	}
+}
+
+func TestFind(t *testing.T) {
+	const add = `<input type="hidden" name="address" value="203.0.113.50">`
+	for name, c := range map[string]struct {
+		status    int
+		answer    string
+		want, not []string
+	}{
+		"new":  {200, `{"address":"203.0.113.50"}`, []string{"sees you at 203.0.113.50.", add, "<button>Never ban 203.0.113.50<"}, []string{"Tailscale"}},
+		"VPN":  {200, `{"address":"100.100.1.1","shared":true}`, []string{"Tailscale", "<button>Never ban 100.100.1.1<"}, nil},
+		"home": {200, `{"address":"192.168.1.20","private":true}`, []string{"sees you at 192.168.1.20. That's a private address"}, []string{"<button>Never ban"}},
+		"listed": {200, `{"address":"203.0.113.50","listed":"203.0.113.50"}`,
+			[]string{"sees you at 203.0.113.50. That's already never banned.\n"}, []string{"<button>Never ban"}},
+		"listed range": {200, `{"address":"203.0.113.50","listed":"203.0.113.0/24"}`,
+			[]string{"already never banned, because 203.0.113.0/24 is on the list."}, []string{"<button>Never ban"}},
+		"not found":  {422, "Silo's log doesn't say", []string{`role="alert">Silo&#39;s log doesn&#39;t say.`}, []string{"sees you"}},
+		"no address": {200, `{}`, []string{"can&#39;t read the helper&#39;s answer"}, []string{"sees you"}},
+		"not JSON":   {200, `<html>`, []string{"can&#39;t read the helper&#39;s answer"}, []string{"sees you"}},
+	} {
+		s, got := changeable(t, c.status, c.answer)
+		token := tokenOn(t, string(get(t, s, "/status", "admin").GetBody()))
+		resp := post(t, s, "1", "admin", url.Values{"token": {token}, "action": {"find"}, "request": {"1b5d31ba"}})
+		page := string(resp.GetBody())
+		mustContain(t, page, append(c.want, "Never ban an address")...)
+		for _, text := range c.not {
+			if strings.Contains(page, text) {
+				t.Errorf("%s: %q shouldn't be on the page", name, text)
+			}
+		}
+		if len(*got) != 1 || (*got)[0] != `{"request":"1b5d31ba"}` {
+			t.Errorf("%s: sent %q", name, *got)
+		}
+	}
+
+	s, got := changeable(t, 200, `{"address":"203.0.113.50"}`)
+	resp := post(t, s, "1", "admin", url.Values{"action": {"find"}, "request": {"1b5d31ba"}})
+	if len(*got) != 0 || strings.Contains(string(resp.GetBody()), "203.0.113.50") {
+		t.Errorf("looked it up without a token: %q", *got)
+	}
+
+	const button = `id="find" hidden>`
+	mustContain(t, helperPage(t, 200, fmt.Sprintf(editable, "", true)), button)
+	old := helperPage(t, 200, strings.Replace(fmt.Sprintf(editable, "", true), `,"can_find":true`, "", 1)) // v0.4.0's helper
+	mustContain(t, old, "without typing it, run <code>./update.sh</code>")
+	if strings.Contains(old, button) {
+		t.Error("offers what the helper can't do")
 	}
 }
 
