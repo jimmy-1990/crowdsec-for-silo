@@ -190,6 +190,19 @@ func TestAgainstCrowdSec(t *testing.T) {
 		t.Errorf("limits: %s", resp.GetBody())
 	}
 	mustContain(t, show(), "5 wrong passwords in quick succession from one address lead to a ban of 7 days", "Banned now: 1")
+	form = url.Values{"token": {tokenOn(t, show())}, "action": {"limits"}, "attempts": {"5"}, "seconds": {"14400"},
+		"can_lengthen": {"yes"}, "longer": {"yes"}}
+	if resp := ask("POST", "/change", form.Encode()); resp.GetStatusCode() != http.StatusSeeOther {
+		t.Errorf("longer bans: %s", resp.GetBody())
+	}
+	mustContain(t, show(), "the first ban lasts 4 hours, the second 1 day, and every one after that 7 days", " checked>")
+	cscli("decisions", "add", "--ip", "203.0.113.40", "--reason", "local/silo-bf")
+	if page := change("unban", "203.0.113.40"); strings.Contains(page, "Unbanned in Silo") || !strings.Contains(page, "Banned now: 1") {
+		t.Errorf("after unbanning:\n%s", page)
+	}
+	if all := docker(t, "exec", id, "cscli", "alerts", "list", "--ip", "203.0.113.40"); !strings.Contains(all, "Unbanned in Silo") {
+		t.Errorf("CrowdSec doesn't know that someone was unbanned:\n%s", all)
+	}
 	mustContain(t, change("block", ""), "isn&#39;t running, so nothing was changed")
 	if err := os.Chmod(allowlist, 0o600); err != nil {
 		t.Fatal(err)

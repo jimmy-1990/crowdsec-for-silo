@@ -18,6 +18,8 @@ const (
 	exampleIP  = "192.0.2.1"
 	minSeconds = 60
 	maxSeconds = 365 * 24 * 60 * 60
+	// The reason for an entry that says someone was unbanned. crowdsec/start.sh counts them.
+	unbanned = "Unbanned in Silo"
 )
 
 // Addresses that providers and VPNs such as Tailscale share out. Not on the internet.
@@ -29,6 +31,7 @@ type change struct {
 	Address  string `json:"address"`
 	Seconds  int    `json:"seconds"`  // for ban and limits
 	Attempts int    `json:"attempts"` // for limits
+	Longer   *bool  `json:"longer"`   // for limits, see setLimits
 }
 
 // refusal is an error that the admin can do something about, so they get to see it.
@@ -58,7 +61,7 @@ func (c *crowdsec) change(ctx context.Context, want change) error {
 	case "unallow":
 		err = c.unallow(ctx, want.Address)
 	case "limits":
-		err = c.setLimits(ctx, limits{want.Attempts, want.Seconds})
+		err = c.setLimits(ctx, want.Attempts, want.Seconds, want.Longer)
 	case "block":
 		err = c.setBlocking(ctx, "on")
 	case "unblock":
@@ -108,7 +111,27 @@ func (c *crowdsec) unban(ctx context.Context, address string) error {
 	if _, err := parseAddress(address); err != nil {
 		return err
 	}
-	return c.do(ctx, "decisions", "delete", kind(address), address)
+	counts := false
+	if l := c.limits(); l != nil && l.Longer {
+		bans, err := c.bans(ctx)
+		if err != nil {
+			return err
+		}
+		counts = slices.ContainsFunc(bans, func(b ban) bool {
+			return b.Address == address && strings.HasPrefix(b.Scenario, "local/silo-")
+		})
+	}
+	if err := c.do(ctx, "decisions", "delete", kind(address), address); err != nil || !counts {
+		return err
+	}
+	// CrowdSec still counts a ban that was lifted, so the next one would be longer. This entry
+	// takes it off the count. Bouncers ignore it, because it isn't a ban.
+	if err := c.do(ctx, "decisions", "add", kind(address), address,
+		"--duration", "1s", "--type", "unbanned", "--reason", unbanned); err != nil {
+		log.Print(err)
+		return refusal(fmt.Sprintf("%s was unbanned, but its next ban will be longer, as if it hadn't been", address))
+	}
+	return nil
 }
 
 // allow also lifts bans on the address. CrowdSec does that by itself.

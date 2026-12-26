@@ -232,6 +232,9 @@ func (c *crowdsec) alerts(ctx context.Context) ([]alert, error) {
 	}
 	alerts := []alert{}
 	for _, a := range all {
+		if a.Scenario == unbanned {
+			continue
+		}
 		alerts = append(alerts, alert{a.CreatedAt, a.Source.Value, a.Scenario, a.Events})
 	}
 	slices.SortStableFunc(alerts, func(a, b alert) int { return b.At.Compare(a.At) })

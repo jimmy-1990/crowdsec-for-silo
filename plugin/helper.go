@@ -55,6 +55,24 @@ type overview struct {
 type limits struct {
 	Attempts int `json:"attempts"`
 	Seconds  int `json:"seconds"`
+	// Whether it lasts longer for someone who comes back. Missing if the helper is from
+	// v0.4.0, which can't do that.
+	Longer *bool `json:"longer"`
+	Second int   `json:"second"`
+	Third  int   `json:"third"`
+}
+
+func (l limits) Lengthens() bool { return l.Longer != nil && *l.Longer }
+
+// Lengths says how long bans last if they get longer.
+func (l limits) Lengths() string {
+	switch {
+	case !l.Lengthens() || l.Third <= l.Seconds:
+		return ""
+	case l.Second == l.Third:
+		return fmt.Sprintf("the first ban lasts %s, and every one after that %s", length(l.Seconds), length(l.Third))
+	}
+	return fmt.Sprintf("the first ban lasts %s, the second %s, and every one after that %s", length(l.Seconds), length(l.Second), length(l.Third))
 }
 
 // allowed is an address or range that's never banned.

@@ -110,6 +110,42 @@ func TestChange(t *testing.T) {
 	}
 }
 
+func TestLongerBans(t *testing.T) {
+	const plain = `"seconds":14400}`
+	show := func(limits string) string {
+		return helperPage(t, 200, strings.Replace(fmt.Sprintf(editable, "", true), plain, limits, 1))
+	}
+	const box = `<input name="longer" type="checkbox" value="yes"`
+	mustContain(t, show(`"seconds":14400,"longer":false}`), box+">")
+	mustContain(t, show(`"seconds":14400,"longer":true,"second":86400,"third":604800}`), box+" checked>",
+		"within 30 days: the first ban lasts 4 hours, the second 1 day, and every one after that 7 days.")
+	mustContain(t, show(`"seconds":86400,"longer":true,"second":604800,"third":604800}`),
+		"the first ban lasts 1 day, and every one after that 7 days.")
+	long := show(`"seconds":2592000,"longer":true,"second":2592000,"third":2592000}`)
+	mustContain(t, long, box+" checked>")
+	if strings.Contains(long, "Bans get longer") {
+		t.Error("says that a ban of 30 days gets longer")
+	}
+	old := show(plain) // v0.4.0's helper
+	mustContain(t, old, "for longer, run <code>./update.sh</code>")
+	if strings.Contains(old, "checkbox\" value") {
+		t.Error("offers what the helper can't do")
+	}
+
+	for ticked, sent := range map[string]string{"yes": "true", "": "false"} {
+		s, got := changeable(t, 204, "")
+		form := url.Values{"token": {tokenOn(t, string(get(t, s, "/status", "admin").GetBody()))}, "action": {"limits"},
+			"attempts": {"7"}, "seconds": {"14400"}, "can_lengthen": {"yes"}}
+		if ticked != "" {
+			form.Set("longer", ticked)
+		}
+		post(t, s, "1", "admin", form)
+		if len(*got) != 1 || (*got)[0] != `{"action":"limits","seconds":14400,"attempts":7,"longer":`+sent+`}` {
+			t.Errorf("ticked %q: sent %q", ticked, *got)
+		}
+	}
+}
+
 // Another website can send a form, but doesn't know the token.
 func TestForgedChange(t *testing.T) {
 	s, got := changeable(t, 204, "")

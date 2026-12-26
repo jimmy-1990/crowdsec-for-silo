@@ -113,8 +113,8 @@ func TestRefuses(t *testing.T) {
 		{Action: "delete", Address: "203.0.113.50"}:                           "doesn't know",
 		{Action: "ban", Address: "203.0.113.50\n203.0.113.51", Seconds: 3600}: "isn't an IP address",
 	}
-	for _, l := range []limits{{2, 3600}, {21, 3600}, {0, 3600}, {-5, 3600}} {
-		refused[change{Action: "limits", Attempts: l.Attempts, Seconds: l.Seconds}] = "from 3 to 20"
+	for _, attempts := range []int{2, 21, 0, -5} {
+		refused[change{Action: "limits", Attempts: attempts, Seconds: 3600}] = "from 3 to 20"
 	}
 	refused[change{Action: "limits", Attempts: 5, Seconds: 3599}] = "an hour to a year"
 	refused[change{Action: "limits", Attempts: 5, Seconds: maxSeconds + 1}] = "an hour to a year"

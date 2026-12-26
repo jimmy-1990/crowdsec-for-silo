@@ -2,10 +2,11 @@
 
 ## Unreleased
 
+- **Longer bans for whoever comes back**: turn this on in the Silo plugin, and someone who's banned
+  again within 30 days is banned for a day, then for a week. It's off until you turn it on.
 - **Nothing is built on your machine anymore**: the part that does the blocking and the plugin's
   helper are now downloaded ready-made, for amd64 and arm64. If that fails, they're still built
   on your machine.
-
 - **Blocking at a reverse proxy is one command**: `./setup.sh --proxy ADDRESS` sets everything up
   on Silo's machine and prints the command to run on the proxy.
 - **Setup is easier**: it suggests the Silo plugin, prints the steps to add it in Silo, and never
