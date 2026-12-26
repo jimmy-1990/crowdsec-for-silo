@@ -6,7 +6,10 @@ updates:
     directory: /
     schedule:
       interval: weekly
-  # Alpine base image. The bouncer's own version and checksums are updated by hand.
+    ignore:
+      - dependency-name: "*crowdsec-for-silo-bouncer" # .github/bouncer.sh sets its tag
+  # Alpine base image. A test fails until someone runs .github/bouncer.sh update on the pull
+  # request. New versions of the bouncer itself: see workflows/bouncer-version.yml.
   - package-ecosystem: docker
     directory: /bouncer
     schedule:

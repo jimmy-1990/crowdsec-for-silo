@@ -103,7 +103,7 @@ Copy the `bouncer` folder to the proxy. In that folder:
 ```sh
 cp .env.example .env
 chmod 600 .env                  # then fill in the address and the key
-docker compose up -d --build
+docker compose up -d
 ```
 
 Back on the Silo machine, `./check.sh` shows whether the proxy's bouncer is connected.
@@ -229,6 +229,9 @@ need this if your server has no public IPv6 address, or your router blocks incom
 - Only Silo's own sign-in (API v2) is covered. Jellyfin-compatible and
   Audiobookshelf sign-ins are not.
 - Silo Direct has not been tested.
+- The bouncer's image is built from the `bouncer` folder by this repository's GitHub Actions. To
+  use one that you built yourself, run `docker compose --profile enforce up -d --build` once
+  blocking is on, and again after each update.
 - The Docker socket proxy is read-only, but it lets CrowdSec read container
   details, including environment variables.
 - By default CrowdSec registers with its central service and may share the address,
@@ -256,8 +259,10 @@ need this if your server has no public IPv6 address, or your router blocks incom
   without Docker.
 - The Silo plugin: on every push to `main` and every pull request with a real CrowdSec, and
   by hand in a real Silo server.
-- Not tested: blocking over IPv6 with a real Silo server, arm64, and JSON logs from a
-  real server.
+- Detection and the whole install also run on arm64, on every push to `main` and every pull
+  request, but not the plugin.
+- Not tested: blocking over IPv6 with a real Silo server, the plugin on arm64, and JSON logs
+  from a real server.
 
 Run the tests yourself with `python3 test/setup_test.py`, `python3 test/run.py`,
 `python3 test/check_test.py` and `python3 test/install_test.py`. They need Python 3.9 or
@@ -272,11 +277,13 @@ the helper and a real CrowdSec container.
 ## Licenses
 
 This repository is MIT. It bundles no third-party code. The released plugin files contain
-other open source software, listed in `THIRD_PARTY_LICENSES.txt` next to them. The images
-and the bouncer are downloaded from their publishers when you install: CrowdSec and its firewall
-bouncer are MIT, docker-socket-proxy is Apache-2.0. The plugin's helper is built on your
-machine, with Go's official image. The community blocklist belongs
-to CrowdSec and comes under their terms; this repository does not redistribute it.
+other open source software, listed in `THIRD_PARTY_LICENSES.txt` next to them. So does the
+bouncer image that this repository publishes: it contains CrowdSec's firewall bouncer, which
+is MIT, and Alpine Linux with nftables. [Its list](bouncer/THIRD_PARTY_LICENSES.txt) is also in
+the image. The other images are downloaded from their publishers when you install: CrowdSec is
+MIT, docker-socket-proxy is Apache-2.0. The plugin's helper is built on your machine, with Go's
+official image. The community blocklist belongs to CrowdSec and comes under their terms; this
+repository does not redistribute it.
 
 CrowdSec and Silo are trademarks of their respective owners.
 

@@ -1,0 +1,94 @@
+name: bouncer image
+
+# Publishes the bouncer image that docker-compose.yml asks for, unless it's there already.
+# On main instead of with a release, because update.sh gets main. Until it's published,
+# Docker Compose builds the same thing on the user's machine.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: bouncer-image
+
+env:
+  IMAGE: ghcr.io/jimmy-1990/crowdsec-for-silo-bouncer
+  BUILDX_NO_DEFAULT_ATTESTATIONS: 1
+
+jobs:
+  look:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      packages: read
+      contents: read
+    outputs:
+      tag: ${{ steps.look.outputs.tag }}
+      missing: ${{ steps.look.outputs.missing }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+        env:
+          TOKEN: ${{ github.token }}
+      - id: look
+        run: |
+          tag=$(.github/bouncer.sh tag)
+          grep -q "image: $IMAGE:$tag\$" docker-compose.yml
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          docker manifest inspect "$IMAGE:$tag" || echo "missing=yes" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: look
+    if: needs.look.outputs.missing
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-latest }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    env:
+      TAG: ${{ needs.look.outputs.tag }}-${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build --pull -t "$IMAGE:$TAG" bouncer
+      - run: docker run --rm --cap-add NET_ADMIN --entrypoint sh "$IMAGE:$TAG" -c "crowdsec-firewall-bouncer -V && nft -f /etc/ipv6.nft"
+      - run: echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+        env:
+          TOKEN: ${{ github.token }}
+      - run: docker push "$IMAGE:$TAG"
+
+  publish:
+    needs: [look, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      packages: write
+    env:
+      TAG: ${{ needs.look.outputs.tag }}
+    steps:
+      - run: echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+        env:
+          TOKEN: ${{ github.token }}
+      - run: docker buildx imagetools create -t "$IMAGE:$TAG" "$IMAGE:$TAG-amd64" "$IMAGE:$TAG-arm64"
+
+  # GitHub makes a new package private. Someone has to make it public by hand, once.
+  public:
+    needs: [look, publish]
+    if: ${{ !cancelled() && !failure() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - run: |
+          for arch in amd64 arm64; do
+            docker pull --platform "linux/$arch" "$IMAGE:${{ needs.look.outputs.tag }}" || {
+              echo "::error::Can't download the image without signing in. Is the package public? Look in its settings on GitHub."
+              exit 1
+            }
+          done

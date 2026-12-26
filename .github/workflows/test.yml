@@ -23,3 +23,11 @@ jobs:
           go-version-file: plugin/go.mod
           cache-dependency-path: plugin/go.sum
       - run: make -C plugin test e2e build
+
+  arm64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 test/run.py
+      - run: python3 test/install_test.py

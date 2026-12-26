@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Turning on blocking is quicker**: the part that does the blocking is now downloaded
+  ready-made, for amd64 and arm64, instead of built on your machine. If the download fails, it's
+  still built there.
+
+To get it, run `./update.sh`. On a proxy, copy the `bouncer` folder there again, keep its
+`.env`, and run `docker compose up -d`.
+
 ## v0.4.0
 
 - **Change the settings in the Silo plugin**: how many wrong passwords lead to a ban, how long

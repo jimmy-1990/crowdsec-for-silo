@@ -34,7 +34,7 @@ case "$*" in
   logs*) cat log ;;
   *explain*) grep -q 'client_ip=192.168' && echo 'ignored by whitelist' ;;
   compose*"ps -aq bouncer") [ ! -e blocking ] || echo bouncer ;;
-  *"enforce up"*--build) touch blocking ;;
+  *"enforce up"*) touch blocking ;;
   compose*port*) echo 172.17.0.1:8082 ;;
   *"enforce rm"*) rm -f blocking ;;
   *"cat /settings/blocking") cat switch 2>/dev/null ;;
@@ -376,6 +376,14 @@ class Setup(unittest.TestCase):
                 self.assertEqual(self.run_setup("--container", name), 1, self.output)
                 self.assertNothingWritten()
 
+    def test_bouncer_image(self):
+        """A changed bouncer needs a new tag, or people would keep running the old image."""
+        tag = subprocess.run([ROOT / ".github/bouncer.sh", "tag"], check=True,
+                             capture_output=True, text=True).stdout.strip()
+        for name in ("docker-compose.yml", "bouncer/docker-compose.yml"):
+            self.assertIn(f"image: ghcr.io/jimmy-1990/crowdsec-for-silo-bouncer:{tag}\n",
+                          (ROOT / name).read_text(), f"{name}: run .github/bouncer.sh update")
+
     def update(self, *args):
         env = {**os.environ, "PATH": f"{self.dir}/bin:{os.environ['PATH']}"}
         done = subprocess.run([*SHELL, self.dir / "update.sh", *args], env=env, text=True,
@@ -415,7 +423,7 @@ class Setup(unittest.TestCase):
         self.assertNotIn("enforce up", self.calls())
         (self.dir / "blocking").touch()
         self.assertEqual(self.update("--no-pull"), 0, self.output)
-        self.assertIn("--profile enforce up -d --build", self.calls())
+        self.assertIn("--profile enforce up -d\n", self.calls())
 
 
 if __name__ == "__main__":
