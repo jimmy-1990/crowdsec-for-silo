@@ -27,6 +27,8 @@
   input, select, button { box-sizing: border-box; min-height: 2.5rem; padding: .4rem .75rem; border: 1px solid #4b4b55; border-radius: 4px; background: #1c1c20; color: #e8e8ec; font: inherit; }
   input { width: 18rem; max-width: 100%; }
   input[type=number] { width: 6rem; }
+  .box { display: flex; align-items: center; min-height: 2.5rem; }
+  input[type=checkbox] { width: 1.1rem; min-height: 1.1rem; margin: 0; }
   button { background: #34343b; cursor: pointer; }
   button:hover { background: #4b4b55; }
   td button { min-height: 2rem; padding: .15rem .6rem; font-size: .9rem; }
@@ -139,6 +141,9 @@
 {{- with .Limits}}
   <h2>What gets banned</h2>
   <p>{{.Attempts}} wrong passwords in quick succession from one address lead to a ban of {{length .Seconds}}. Slow guessing does too: more than 20 that arrive faster than one every 10 minutes.</p>
+{{- if .Lengths}}
+  <p>Bans get longer for whoever comes back within 30 days: {{.Lengths}}.</p>
+{{- end}}
 {{- if $.CanChange}}
   <form method="post" action="change">
     <input type="hidden" name="token" value="{{$.Token}}">
@@ -152,9 +157,15 @@
         <option value="{{.Seconds}}"{{if eq .Seconds $now}} selected{{end}}>{{.Text}}</option>
 {{- end}}
       </select></label>
+{{- if .Longer}}
+    <input type="hidden" name="can_lengthen" value="yes">
+    <label class="box"><input name="longer" type="checkbox" value="yes"{{if .Lengthens}} checked{{end}}> Longer bans for whoever comes back</label>
+{{- end}}
     <button>Save</button>
   </form>
-  <p class="note">People who share an internet connection count together, so a low number can ban a whole household. Saving starts the count over.</p>
+  <p class="note">People who share an internet connection count together, so a low number can ban a whole household. Saving starts the count of wrong passwords over.
+{{- if .Longer}} With longer bans, someone who gets banned again within 30 days is banned for at least a day, and after that for at least a week. If you unban someone here, that ban doesn't count.
+{{- else}} To also ban whoever comes back for longer, run <code>./update.sh</code> in the crowdsec-for-silo folder.{{end}}</p>
 {{- end}}
 {{- end}}
 {{- if .OnlyBans}}
@@ -187,9 +198,10 @@
   // Keeps the page current, but doesn't wipe what someone is typing. Asking for the page is
   // enough to stay signed in: Silo gives plugin pages 5 minutes each time.
   const timer = setInterval(() => {
-    const typing = [...document.querySelectorAll('input[type=text], input[type=number], select')].some(i =>
+    const typing = [...document.querySelectorAll('input[type=text], input[type=number], input[type=checkbox], select')].some(i =>
       i === document.activeElement || (i.type === 'text' ? i.value !== '' :
-        i.type === 'number' ? i.value !== i.defaultValue : !i.selectedOptions[0].defaultSelected));
+        i.type === 'number' ? i.value !== i.defaultValue :
+        i.type === 'checkbox' ? i.checked !== i.defaultChecked : !i.selectedOptions[0].defaultSelected));
     if (typing) fetch('status').catch(() => {}); else location.replace('status');
   }, 60000);
   addEventListener('submit', () => clearInterval(timer));

@@ -311,7 +311,7 @@ class Install(unittest.TestCase):
             time.sleep(15)  # the bouncer asks for bans every 10 seconds
             self.assertTrue(self.reaches("198.18.79.33"))
         with self.subTest("other limits"):
-            self.assertEqual(self.plugin_status(output)["limits"], {"attempts": 10, "seconds": 14400})
+            self.assertEqual(self.plugin_status(output)["limits"], {"attempts": 10, "seconds": 14400, "longer": False})
             self.assertTrue(self.plugin_change(output, action="limits", attempts=4, seconds=86400))
             time.sleep(5)  # CrowdSec follows Silo's log again a moment after it reloads
             self.guess("198.18.79.34", times=3)
@@ -320,6 +320,25 @@ class Install(unittest.TestCase):
             self.assertTrue(self.reaches("198.18.79.34"))
             bans = {b["address"]: b["seconds"] for b in self.plugin_status(output)["bans"]}
             self.assertGreater(bans["198.18.79.35"], 80000)
+        with self.subTest("longer bans for whoever comes back"):
+            limits = {"action": "limits", "attempts": 4}
+            self.assertTrue(self.plugin_change(output, **limits, seconds=14400, longer=True))
+            time.sleep(5)
+            address = "198.18.79.36"
+            for lasts, unban_here in ((14400, True), (14400, False), (86400, False), (604800, False)):
+                self.guess(address, times=4)
+                self.wait(lambda: not self.reaches(address))
+                bans = {b["address"]: b["seconds"] for b in self.plugin_status(output)["bans"]}
+                self.assertAlmostEqual(bans[address], lasts, delta=300)
+                if unban_here:  # then it doesn't count
+                    self.assertTrue(self.plugin_change(output, action="unban", address=address))
+                else:  # as if it was over
+                    self.unban(address)
+                self.wait(lambda: self.reaches(address))
+                self.host("docker compose restart crowdsec")  # forgets the attempts, not the bans
+                self.wait(lambda: "OK    CrowdSec is running" in self.check())
+                time.sleep(10)
+            self.assertTrue(self.plugin_change(output, **limits, seconds=86400, longer=False))
         with self.subTest("turning blocking off and on in the plugin"):
             self.assertTrue(self.plugin_change(output, action="unblock"))
             self.assertTrue(self.reaches("198.18.79.35"))
@@ -327,7 +346,7 @@ class Install(unittest.TestCase):
             self.assertIn("NOTE  Blocking is off", self.host("./update.sh --no-pull"))
             status = self.plugin_status(output)
             self.assertEqual((status["blocking"], status["bouncers"][0]["connected"]), ("off", False))
-            self.assertEqual(status["limits"], {"attempts": 4, "seconds": 86400})
+            self.assertEqual(status["limits"], {"attempts": 4, "seconds": 86400, "longer": False})
             self.assertTrue(self.plugin_change(output, action="block"))
             self.wait(lambda: not self.reaches("198.18.79.35"))
             self.assertIn("OK    Blocking is on", self.check())

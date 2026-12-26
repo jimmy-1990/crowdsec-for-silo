@@ -19,6 +19,15 @@
 Both count per address. A ban lasts 4 hours, which is CrowdSec's default. On the page in Silo, you
 can change that, and set the first rule to between 3 and 20 wrong passwords.
 
+**Longer bans.** On the page in Silo, you can turn on longer bans for whoever comes back. Someone who's
+banned again within 30 days is then banned for a day, and after that for a week. If the normal ban
+already lasts a day, the second one lasts a week.
+
+- It's off until you turn it on, and bans from before that don't count.
+- An attack that breaks both rules counts as one ban.
+- If you unban someone on the page, that ban doesn't count. If you use the command below, it does.
+- For this, CrowdSec remembers bans for 30 days instead of 7.
+
 For IPv6, `silo-bf-ipv6` and `silo-slow-bf-ipv6` do the same, but count and ban the whole `/64`.
 One internet connection usually has at least that many addresses, so banning just one would be easy
 to get around.
@@ -30,7 +39,7 @@ If you take part in sharing, addresses on CrowdSec's community blocklist are blo
 ## Commands
 
 If you don't use the page in Silo, run these in the `crowdsec-for-silo` folder. Only the page can
-change how many wrong passwords lead to a ban, and how long a ban lasts.
+change how many wrong passwords lead to a ban, how long a ban lasts, and whether it gets longer.
 
 | To do this | Run |
 |---|---|

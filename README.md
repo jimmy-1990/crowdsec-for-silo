@@ -92,7 +92,8 @@ If you allowed changes, you can do these on the page:
 
 - Unban someone, or ban an address.
 - Choose addresses that are never banned.
-- Set how many wrong passwords lead to a ban, and how long it lasts.
+- Set how many wrong passwords lead to a ban, and how long it lasts. Whoever comes back can be
+  banned for longer each time.
 - Turn blocking on and off.
 
 Without the plugin, there are [commands for most of these](docs/details.md#commands).

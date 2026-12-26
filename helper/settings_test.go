@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -43,12 +45,72 @@ func TestLimits(t *testing.T) {
 	if err := c.change(t.Context(), want); err != nil {
 		t.Error(err)
 	}
-	if s, err := c.status(t.Context()); err != nil || s.Limits == nil || *s.Limits != (limits{5, 86400}) {
+	if s, err := c.status(t.Context()); err != nil || s.Limits == nil || *s.Limits != (limits{Attempts: 5, Seconds: 86400}) {
 		t.Errorf("afterwards: %+v, %v", s.Limits, err)
 	}
 	write(t, dir, appliedFile, "attempts=\nseconds=14400\n")
 	if got := c.limits(); got != nil {
 		t.Errorf("read limits from half a file: %+v", got)
+	}
+}
+
+func TestLongerBans(t *testing.T) {
+	lines := 5
+	c, dir := fake(t, &lines)
+	write(t, dir, appliedFile, "attempts=10\nseconds=14400\n")
+	follow(t, c, limitsFile, appliedFile)
+	yes, no := true, false
+	set := func(seconds int, longer *bool) limits {
+		t.Helper()
+		if err := c.change(t.Context(), change{Action: "limits", Attempts: 5, Seconds: seconds, Longer: longer}); err != nil {
+			t.Fatal(err)
+		}
+		return *c.limits()
+	}
+	unban := func(address string) string {
+		t.Helper()
+		_ = os.Remove(filepath.Join(dir, "changes"))
+		if err := c.change(t.Context(), change{Action: "unban", Address: address}); err != nil {
+			t.Fatal(err)
+		}
+		return changed(t, dir)
+	}
+	const deleted = "decisions delete --ip 203.0.113.50\n"
+	if got := unban("203.0.113.50"); got != deleted {
+		t.Errorf("unbanned while it's off: %q", got)
+	}
+	if got := set(14400, nil); got.Longer {
+		t.Errorf("turned on by itself: %+v", got)
+	}
+	on := set(14400, &yes)
+	if age := time.Now().Unix() - on.Since; on.Second != 86400 || on.Third != 604800 || age < 0 || age > 5 {
+		t.Errorf("on: %+v", on)
+	}
+
+	// Later changes don't start the count over, also from a plugin that doesn't know this.
+	write(t, dir, appliedFile, strings.Replace(on.String(), fmt.Sprint(on.Since), "1700000000", 1))
+	for _, w := range []struct {
+		longer                 *bool
+		seconds, second, third int
+	}{{nil, 3600, 86400, 604800}, {&yes, 86400, 604800, 604800}, {&yes, 30 * 86400, 30 * 86400, 30 * 86400}} {
+		if got := set(w.seconds, w.longer); got != (limits{5, w.seconds, true, w.second, w.third, 1700000000}) {
+			t.Errorf("%d seconds: %+v", w.seconds, got)
+		}
+	}
+
+	// A ban that someone lifts here doesn't count. One that was added by hand never did.
+	if got := unban("203.0.113.50"); got != deleted+"decisions add --ip 203.0.113.50 --duration 1s --type unbanned --reason Unbanned in Silo\n" {
+		t.Errorf("unbanned: %q", got)
+	}
+	if got := unban("203.0.113.9"); got != "decisions delete --ip 203.0.113.9\n" {
+		t.Errorf("unbanned one that was added by hand: %q", got)
+	}
+	write(t, dir, "alerts", `[{"created_at":"2026-01-02T03:00:00Z","scenario":"Unbanned in Silo","source":{"value":"203.0.113.50"}}]`)
+	if s, err := c.status(t.Context()); err != nil || len(s.Alerts) != 0 {
+		t.Errorf("shown as an alert: %+v, %v", s.Alerts, err)
+	}
+	if got := set(14400, &no); got != (limits{Attempts: 5, Seconds: 14400}) {
+		t.Errorf("off again: %+v", got)
 	}
 }
 

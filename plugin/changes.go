@@ -46,6 +46,8 @@ type change struct {
 	Seconds int    `json:"seconds,omitempty"`
 	// Wrong passwords that lead to a ban.
 	Attempts int `json:"attempts,omitempty"`
+	// Whether bans get longer for someone who comes back. Only for limits.
+	Longer *bool `json:"longer,omitempty"`
 }
 
 // change does what a form on the page asks for. Then it sends the browser back to the page,
@@ -59,7 +61,11 @@ func (s *server) change(ctx context.Context, user int, req *pluginv1.HandleHTTPR
 		n, _ := strconv.Atoi(form.Get(name)) // the helper refuses 0
 		return n
 	}
-	want := change{form.Get("action"), strings.TrimSpace(form.Get("address")), number("seconds"), number("attempts")}
+	want := change{form.Get("action"), strings.TrimSpace(form.Get("address")), number("seconds"), number("attempts"), nil}
+	if form.Has("can_lengthen") { // a browser leaves out a box that isn't ticked
+		longer := form.Get("longer") == "yes"
+		want.Longer = &longer
+	}
 	if err := s.makeChange(ctx, user, form.Get("token"), want); err != nil {
 		return s.show(ctx, user, page{Error: err.Error(), Entered: want})
 	}

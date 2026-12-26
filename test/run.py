@@ -15,7 +15,7 @@ import sys
 import tempfile
 import time
 
-from lines import ALLOW, CASES, replay_log
+from lines import ALLOW, CASES, Case, replay_log
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -73,10 +73,14 @@ def wait_ready(container):
     raise RuntimeError("CrowdSec did not become ready")
 
 
-def replay(container):
-    docker("exec", "-i", container, "sh", "-c", "cat > /tmp/silo.log", input=replay_log())
+def read(container, log):
+    docker("exec", "-i", container, "sh", "-c", "cat > /tmp/silo.log", input=log)
     docker("exec", container, "crowdsec", "-c", "/etc/crowdsec/config.yaml", "-no-api",
            "-dsn", "file:///tmp/silo.log", "-type", "silo")
+
+
+def replay(container):
+    read(container, replay_log())
     alerts = json.loads(docker("exec", container, "cscli", "alerts", "list",
                                "-l", "0", "-o", "json")) or []
     active = json.loads(docker("exec", container, "cscli", "decisions", "list",
@@ -108,6 +112,46 @@ def check(rules, banned):
     return ok
 
 
+def check_longer(container):
+    """Ban the same addresses again and again, with longer bans turned on in the plugin."""
+    def cscli(*args):
+        return docker("exec", container, "cscli", *args)
+
+    once = Case("both rules at once", "198.51.100.10", 30)
+    six = Case("IPv6", "2001:db8:9::7", 12)
+    unbanned = Case("unbanned on the page after the second ban", "198.51.100.11", 12)
+    old = Case("banned before it was turned on", "203.0.113.10", 12)
+    cscli("decisions", "delete", "--all")
+    limits = f"attempts=10\nseconds=14400\nsecond=86400\nthird=604800\nsince={int(time.time()) + 1}\n"
+    docker("exec", "-i", container, "sh", "-c", "cat > /settings/limits", input=limits)
+    for _ in range(60):
+        if docker("exec", container, "sh", "-c", "cat /settings/applied") == limits:
+            break
+        time.sleep(1)
+    wait_ready(container)
+    got = {}
+    for turn in range(4):
+        for _ in range(2):  # while a ban runs, there's no second one that would count
+            read(container, replay_log([once, six, unbanned, old]))
+        for alert in json.loads(cscli("decisions", "list", "-l", "0", "-o", "json")):
+            for ban in alert["decisions"]:
+                hours = int(re.match(r"(\d+)h", ban["duration"]).group(1)) + 1
+                got.setdefault(ban["value"], []).append(hours)
+        cscli("decisions", "delete", "--all")
+        if turn == 1:  # like helper/changes.go
+            cscli("decisions", "add", "--ip", unbanned.ip, "--duration", "1s",
+                  "--type", "unbanned", "--reason", "Unbanned in Silo")
+        time.sleep(2)
+    ok = True
+    for case, want in ((once, [4, 24, 168, 168]), (six, [4, 24, 168, 168]),
+                       (unbanned, [4, 24, 24, 168]), (old, [4, 24, 168, 168])):
+        hours = got.get(case.sources().pop())
+        ok &= hours == want
+        print(f"{'PASS' if hours == want else 'FAIL'}  longer bans, {case.name}: {hours} hours"
+              + ("" if hours == want else f" (expected {want})"))
+    return ok
+
+
 def main():
     with tempfile.TemporaryDirectory() as folder:
         return test(pathlib.Path(folder))
@@ -117,7 +161,8 @@ def test(folder):
     container = start(folder)
     try:
         wait_ready(container)
-        return 0 if check(*replay(container)) else 1
+        ok = check(*replay(container))
+        return 0 if check_longer(container) and ok else 1
     except Exception:
         logs = subprocess.run(["docker", "logs", "--tail", "40", container],
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
