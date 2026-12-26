@@ -1,13 +1,13 @@
 {
   "plugin_id": "crowdsec-for-silo",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "checksum": "__CHECKSUM__",
   "silo_api_version": "v1",
   "category": "Security",
   "presentation": {
     "display_name": "CrowdSec status",
     "summary": "See and change who CrowdSec bans for guessing passwords, and whether it works.",
-    "description_markdown": "Adds an admin page that shows whether CrowdSec is reading Silo's log, whether blocking is on, what it detected, and which addresses are banned, why, and for how long. If you allow it during setup, you can also add and remove bans there, choose addresses that are never banned, set how many wrong passwords lead to a ban and for how long, and turn blocking on and off. It needs [crowdsec-for-silo](https://github.com/jimmy-1990/crowdsec-for-silo), which does the detecting and the blocking.\n\nThe plugin connects only to the address in your connection code. Unofficial: not affiliated with or endorsed by CrowdSec or Silo Media L.L.C.",
+    "description_markdown": "Adds an admin page that shows whether CrowdSec is reading Silo's log, whether blocking is on, what it detected, and which addresses are banned, why, and for how long. If you allow it during setup, you can also add and remove bans there, choose addresses that are never banned, such as your own, set how many wrong passwords lead to a ban and for how long, ban whoever comes back for longer, and turn blocking on and off. It needs [crowdsec-for-silo](https://github.com/jimmy-1990/crowdsec-for-silo), which does the detecting and the blocking.\n\nThe plugin connects only to the address in your connection code. Unofficial: not affiliated with or endorsed by CrowdSec or Silo Media L.L.C.",
     "setup_markdown": "1. Set up [crowdsec-for-silo](https://github.com/jimmy-1990/crowdsec-for-silo) on the machine that runs Silo, and say yes to the plugin. If you set it up before, run `./setup.sh --plugin` in its folder.\n2. Paste the connection code it prints into the settings on this page.",
     "homepage_url": "https://github.com/jimmy-1990/crowdsec-for-silo",
     "source_url": "https://github.com/jimmy-1990/crowdsec-for-silo/tree/main/plugin",

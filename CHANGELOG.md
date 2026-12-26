@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.5.0
 
 - **Longer bans for whoever comes back**: turn this on in the Silo plugin, and someone who's banned
   again within 30 days is banned for a day, then for a week. It's off until you turn it on.
@@ -15,9 +15,12 @@
   bans your own address without you having to edit a file.
 - **`./setup.sh --no-plugin`** removes what the plugin needs. The old instructions left the part that
   does the blocking running without a use.
+- **Fixed**: a change on the plugin's page right after saving new limits could fail with "CrowdSec
+  isn't answering".
 - **A shorter README** with pictures. The rest is in the `docs` folder.
 
-To get it, run `./update.sh`. A proxy that you set up earlier keeps working. To update it, see
+To get it, run `./update.sh`. The plugin updates itself within a day, and the connection code stays the
+same. A proxy that you set up earlier keeps working. To update it, see
 [docs/proxy.md](docs/proxy.md#set-up-before-this-command-existed).
 
 ## v0.4.0
