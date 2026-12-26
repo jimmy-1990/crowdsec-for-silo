@@ -16,7 +16,7 @@ const maxRows = 500
 var pageHTML string
 
 var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{
-	"left": left, "ago": ago, "lengths": func() any { return lengths },
+	"left": left, "ago": ago, "lengths": func() any { return lengths }, "length": length,
 }).Parse(pageHTML))
 
 type page struct {
@@ -35,7 +35,7 @@ func (p page) render() ([]byte, error) {
 	p.Total = len(p.Bans)
 	p.Bans = p.Bans[:min(p.Total, maxRows)]
 	p.Nonce = rand.Text()
-	if p.Entered.Seconds == 0 {
+	if p.Entered.Seconds == 0 || p.Entered.Action != "ban" {
 		p.Entered.Seconds = usualLength
 	}
 	var out bytes.Buffer
@@ -45,6 +45,16 @@ func (p page) render() ([]byte, error) {
 
 func ago(t time.Time) string {
 	return left(time.Since(t)) + " ago"
+}
+
+// length is how long a ban from the rules lasts.
+func length(seconds int) string {
+	for _, l := range lengths {
+		if l.Seconds == seconds {
+			return l.Text
+		}
+	}
+	return left(time.Duration(seconds) * time.Second)
 }
 
 func left(d time.Duration) string {

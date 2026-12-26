@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.4.0
+
+- **Change the settings in the Silo plugin**: how many wrong passwords lead to a ban, how long
+  it lasts, and whether this machine blocks at all. Nothing has to restart.
+
+If you use the plugin, run `./update.sh`. To turn blocking on and off there, also run
+`./setup.sh --changes yes`, even if you did before: it starts the part that does the blocking,
+and leaves blocking as it is. The connection code stays the same.
+
 ## v0.3.0
 
 - **Change who is banned in the Silo plugin**: unban someone, ban an address for a while, and

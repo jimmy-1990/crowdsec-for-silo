@@ -25,6 +25,9 @@ var done = map[string]string{
 	"unban":   "The ban was removed.",
 	"allow":   "The address was added to the never-ban list. Any ban on it was lifted.",
 	"unallow": "The address was removed from the never-ban list.",
+	"limits":  "The new limits work now. Bans that were there before stay as they are.",
+	"block":   "Blocking is on now.",
+	"unblock": "Blocking is off now. Guessing is still detected.",
 }
 
 // lengths are the choices for how long a ban lasts.
@@ -39,8 +42,10 @@ const usualLength = 24 * 3600
 // helper/changes.go, which also checks it.
 type change struct {
 	Action  string `json:"action"`
-	Address string `json:"address"`
+	Address string `json:"address,omitempty"`
 	Seconds int    `json:"seconds,omitempty"`
+	// Wrong passwords that lead to a ban.
+	Attempts int `json:"attempts,omitempty"`
 }
 
 // change does what a form on the page asks for. Then it sends the browser back to the page,
@@ -50,8 +55,11 @@ func (s *server) change(ctx context.Context, user int, req *pluginv1.HandleHTTPR
 	if err != nil {
 		form = url.Values{}
 	}
-	seconds, _ := strconv.Atoi(form.Get("seconds")) // the helper refuses 0
-	want := change{form.Get("action"), strings.TrimSpace(form.Get("address")), seconds}
+	number := func(name string) int {
+		n, _ := strconv.Atoi(form.Get(name)) // the helper refuses 0
+		return n
+	}
+	want := change{form.Get("action"), strings.TrimSpace(form.Get("address")), number("seconds"), number("attempts")}
 	if err := s.makeChange(ctx, user, form.Get("token"), want); err != nil {
 		return s.show(ctx, user, page{Error: err.Error(), Entered: want})
 	}

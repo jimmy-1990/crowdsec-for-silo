@@ -47,20 +47,20 @@ def start(folder):
     compose = (ROOT / "docker-compose.yml").read_text()
     image = re.search(r"image: (crowdsecurity/crowdsec:\S+)", compose).group(1)
     parsers = re.search(r'PARSERS: "(.+)"', compose).group(1)
-    mounts = re.findall(r"- \./(crowdsec/(?:parsers|scenarios)/\S+)", compose)
+    mounts = re.findall(r"- \./(crowdsec/(?:parsers/|scenarios:|start\.sh:)\S+)", compose)
     allowlist = re.search(r"source: \./(\S+)\n\s+target: (\S+)", compose)
-    if not mounts or not allowlist:
+    if len(mounts) < 3 or not allowlist:
         raise RuntimeError("no rule files found in docker-compose.yml")
     make_allowlist(folder)
     args = ["-e", f"PARSERS={parsers}", "-e", "DISABLE_ONLINE_API=true",
-            "-e", "CROWDSEC_BYPASS_DB_VOLUME_CHECK=TRUE"]
+            "-e", "CROWDSEC_BYPASS_DB_VOLUME_CHECK=TRUE", "--tmpfs", "/settings", "--entrypoint", "sh"]
     for mount in mounts:
-        if not (ROOT / mount.split(":")[0]).is_file():
+        if not (ROOT / mount.split(":")[0]).exists():
             raise RuntimeError(f"missing rule file: {mount.split(':')[0]}")
         args += ["-v", f"{ROOT}/{mount}"]
     args += ["-v", f"{folder / allowlist.group(1)}:{allowlist.group(2)}:ro"]
-    print(f"{image}, {len(mounts) + 1} rule files", flush=True)
-    return docker("run", "-d", *args, image).strip()
+    print(image, flush=True)
+    return docker("run", "-d", *args, image, "/silo/start.sh").strip()
 
 
 def wait_ready(container):

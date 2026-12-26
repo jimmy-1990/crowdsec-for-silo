@@ -17,8 +17,8 @@ Usage: ./setup.sh [--container NAME] [--allow ADDRESS]... [--block] [--plugin]
   --block           Turn on blocking at this machine's firewall.
   --plugin          Print a connection code for the Silo plugin. After an earlier
                     setup, only do that. The code stays the same.
-  --changes yes|no  Whether Silo's admins can change who is banned in the plugin, or only
-                    see it. Includes --plugin.
+  --changes yes|no  Whether Silo's admins can make changes in the plugin, such as who is
+                    banned, or only see things. Includes --plugin.
   --no-sharing      Don't tell CrowdSec's central service about the attacks it sees,
                     and go without its community blocklist.
   --no-input        Ask nothing. Fails if the Silo container isn't clear.
@@ -143,8 +143,9 @@ ask_plugin() {
 ask_changes() {
   cat <<'E'
 
-The plugin can also let you remove bans, add bans, and choose addresses that are never
-banned. Everyone who is an admin in Silo could then do that.
+The plugin can also let you add and remove bans, choose addresses that are never banned,
+set what leads to a ban, and turn blocking on and off. Everyone who is an admin in Silo
+could then do that.
 E
   printf 'Allow changes in the plugin? [y/N] '
   read -r answer || die "Cancelled, nothing written."
@@ -231,7 +232,7 @@ machine's private address, then run: ./setup.sh --plugin"
   esac
 }
 
-blocking_is_on() {
+bouncer_runs() {
   id=$(docker compose --profile enforce ps -aq bouncer)
   [ -n "$id" ] || return 1
   case "$(docker inspect --type container --format '{{.State.Status}}' "$id")" in
@@ -239,13 +240,18 @@ blocking_is_on() {
   esac
 }
 
+# The Silo plugin can switch blocking off while the bouncer keeps running.
+switched_off() { [ "$(crowdsec cat /settings/blocking 2>/dev/null)" = off ]; }
+switch_blocking() { crowdsec sh -c "echo $1 > /settings/blocking"; }
+blocking_is_on() { bouncer_runs && ! switched_off; }
+
 start_crowdsec() {
   echo "Starting CrowdSec. The first time, it has to be downloaded."
   docker compose up -d --build ||
     die "Couldn't start CrowdSec, see above. If a port is taken, change LAPI_PORT or HELPER_PORT in
 .env. Then run ./setup.sh again."
   # The bouncer uses the same address as the API, so if it's on, it has to follow a change.
-  if blocking_is_on; then docker compose --profile enforce up -d; fi
+  if bouncer_runs; then docker compose --profile enforce up -d; fi
   wait_for_crowdsec
 }
 
@@ -382,9 +388,24 @@ E
 
 turn_on_blocking() {
   echo "Turning on blocking. The first time, this can take a few minutes."
+  switch_blocking on
   docker compose --profile enforce up -d --build ||
     die "Couldn't turn on blocking, see above. CrowdSec is running, but it only detects."
   wait_for_check "OK    Blocking is on" 20 || true # the check at the end says what's wrong
+}
+
+# The plugin can only switch a bouncer that runs. Until someone turns it on, it does nothing.
+prepare_switch() {
+  if [ "$(setting PLUGIN_CHANGES)" = yes ]; then
+    if bouncer_runs; then return; fi
+    echo "Getting blocking ready, so that it can be turned on in Silo. It stays off for now."
+    switch_blocking off
+    docker compose --profile enforce up -d --build ||
+      die "Couldn't start the bouncer, see above. Everything else is running."
+  elif bouncer_runs && switched_off; then
+    docker compose --profile enforce rm -sf bouncer
+    switch_blocking on # for when someone starts it by hand
+  fi
 }
 
 # Puts what the Silo plugin needs in $code.
@@ -473,7 +494,7 @@ if [ "$try" = yes ]; then
   [ "$block" = yes ] || blocking_is_on || ask_block
 fi
 [ "$block" = yes ] && turn_on_blocking
-[ "$plugin" = yes ] && connect_plugin
+[ "$plugin" = yes ] && { prepare_switch; connect_plugin; }
 
 printf '\nChecking everything:\n'
 result=0
@@ -486,7 +507,7 @@ if [ -n "$code" ]; then
   fi
   printf '\n  %s\n\nThe README has the steps, under "See it inside Silo".\n' "$code"
   if [ "$(setting PLUGIN_CHANGES)" = yes ]; then
-    echo "Silo's admins can change who is banned there. To turn that off: ./setup.sh --changes no"
+    echo "Silo's admins can make changes there. To turn that off: ./setup.sh --changes no"
   else
     echo "The plugin only shows things. To also make changes there: ./setup.sh --changes yes"
   fi

@@ -304,13 +304,46 @@ class Install(unittest.TestCase):
             self.wait(lambda: self.reaches("198.18.79.30"))
             time.sleep(15)  # the bouncer asks for bans every 10 seconds
             self.assertTrue(self.reaches("198.18.79.33"))
+        with self.subTest("other limits"):
+            self.assertEqual(self.plugin_status(output)["limits"], {"attempts": 10, "seconds": 14400})
+            self.assertTrue(self.plugin_change(output, action="limits", attempts=4, seconds=86400))
+            time.sleep(5)  # CrowdSec follows Silo's log again a moment after it reloads
+            self.guess("198.18.79.34", times=3)
+            self.guess("198.18.79.35", times=4)
+            self.wait(lambda: not self.reaches("198.18.79.35"))
+            self.assertTrue(self.reaches("198.18.79.34"))
+            bans = {b["address"]: b["seconds"] for b in self.plugin_status(output)["bans"]}
+            self.assertGreater(bans["198.18.79.35"], 80000)
+        with self.subTest("turning blocking off and on in the plugin"):
+            self.assertTrue(self.plugin_change(output, action="unblock"))
+            self.assertTrue(self.reaches("198.18.79.35"))
+            self.assertNotIn("crowdsec", self.host("docker compose --profile enforce exec -T bouncer nft list tables"))
+            self.assertIn("NOTE  Blocking is off", self.host("./update.sh --no-pull"))
+            status = self.plugin_status(output)
+            self.assertEqual((status["blocking"], status["bouncers"][0]["connected"]), ("off", False))
+            self.assertEqual(status["limits"], {"attempts": 4, "seconds": 86400})
+            self.assertTrue(self.plugin_change(output, action="block"))
+            self.wait(lambda: not self.reaches("198.18.79.35"))
+            self.assertIn("OK    Blocking is on", self.check())
+        with self.subTest("a bouncer that crashes starts again, and one that's stopped can't be switched"):
+            self.host("docker compose --profile enforce exec -T bouncer pkill -9 -f crowdsec-firewall")
+            self.wait(lambda: self.plugin_status(output)["blocking"] == "on")
+            self.wait(lambda: not self.reaches("198.18.79.35"))
+            self.host("docker compose --profile enforce stop bouncer")
+            self.assertTrue(self.reaches("198.18.79.35"))
+            status = self.plugin_status(output)
+            self.assertEqual((status["blocking"], status["bouncers"][0]["connected"]), ("", False))
+            self.assertFalse(self.plugin_change(output, action="block"))
         with self.subTest("removing it, then all in one go on a new install"):
             self.host("docker compose --profile '*' down -v")
             self.assertEqual(self.host("docker ps -aq --filter label=com.docker.compose.project=crowdsec-for-silo"), "")
             self.host("rm .env crowdsec/parsers/silo-allowlist.yaml")
-            output = self.host("./setup.sh --no-input --no-sharing --block --plugin")
-            self.assertIn("OK    Blocking is on", output)
-            self.assertEqual(self.plugin_status(output)["bans"], [])
+            output = self.host("./setup.sh --no-input --no-sharing --changes yes")
+            self.assertIn("NOTE  Blocking is off", output)
+            status = self.plugin_status(output)
+            self.assertEqual((status["bans"], status["blocking"]), ([], "off"))
+            self.assertTrue(self.plugin_change(output, action="block"))
+            self.assertIn("OK    Blocking is on", self.check())
         with self.subTest("sign-ins that CrowdSec doesn't understand"):
             self.addCleanup(self.silo, SILO + IPV6)  # check.sh fails while these are in the log
             changed = sign_in_line().replace(" client_ip=", " remote_ip=")

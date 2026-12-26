@@ -20,6 +20,7 @@ const (
 	configFile = "/tmp/config.yaml" // from start.sh
 	metricsURL = "http://crowdsec:6060/metrics"
 	allowFile  = "/parsers/silo-allowlist.yaml"
+	settings   = "/settings"
 	// Often enough to say when Silo's log was last read, and cheap: it runs no commands.
 	pollEvery = 30 * time.Second
 )
@@ -33,7 +34,11 @@ type status struct {
 	Never    []allowed `json:"never"`
 	// Why Never isn't complete, or empty.
 	NeverProblem string `json:"never_problem"`
-	Changes      bool   `json:"changes"` // whether the plugin can make changes
+	// Missing until CrowdSec has started.
+	Limits *limits `json:"limits"`
+	// on, off, or empty if it can't be switched.
+	Blocking string `json:"blocking"`
+	Changes  bool   `json:"changes"` // whether the plugin can make changes
 }
 
 func newHandler(key string, changes bool, getStatus func(context.Context) (*status, error), makeChange func(context.Context, change) error) http.Handler {
@@ -95,7 +100,7 @@ func main() {
 	if key == "" {
 		log.Fatal("PLUGIN_KEY is empty. Run ./setup.sh --plugin")
 	}
-	c := &crowdsec{cscli: []string{"cscli", "-c", configFile}, yq: "yq", allowFile: allowFile, metricsURL: metricsURL}
+	c := &crowdsec{cscli: []string{"cscli", "-c", configFile}, yq: "yq", allowFile: allowFile, settings: settings, metricsURL: metricsURL}
 	go func() {
 		for {
 			_, _ = c.read(context.Background()) // an error shows up when someone asks

@@ -46,7 +46,15 @@ type overview struct {
 	NeverProblem string // why Never isn't complete
 	Blocks       bool   // whether a ban blocks anyone
 	CanChange    bool
-	OldHelper    bool // it's from v0.2.0, which can't make changes
+	Limits       *limits
+	Blocking     string // on, off, or empty if this page can't switch it
+	OldHelper    bool   // it's from v0.2.0, which can't make changes
+}
+
+// limits is what leads to a ban, and how long it lasts.
+type limits struct {
+	Attempts int `json:"attempts"`
+	Seconds  int `json:"seconds"`
 }
 
 // allowed is an address or range that's never banned.
@@ -82,6 +90,8 @@ type helperStatus struct {
 	} `json:"bans"`
 	Never        []allowed `json:"never"`
 	NeverProblem string    `json:"never_problem"`
+	Limits       *limits   `json:"limits"`
+	Blocking     string    `json:"blocking"`
 	Changes      bool      `json:"changes"`
 }
 
@@ -118,6 +128,7 @@ func (s settings) overview(ctx context.Context) (overview, error) {
 	o := overview{
 		Checks: append([]check{h.reading()}, h.blocking()...),
 		Never:  h.Never, NeverProblem: h.NeverProblem, CanChange: h.Changes, OldHelper: h.Never == nil,
+		Limits: h.Limits, Blocking: h.Blocking,
 	}
 	for _, b := range h.Bouncers {
 		o.Blocks = o.Blocks || b.Connected

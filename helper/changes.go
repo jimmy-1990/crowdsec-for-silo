@@ -25,9 +25,10 @@ var sharedAddresses = netip.MustParsePrefix("100.64.0.0/10")
 
 // change is what the plugin asks for.
 type change struct {
-	Action  string `json:"action"` // ban, unban, allow or unallow
-	Address string `json:"address"`
-	Seconds int    `json:"seconds"` // only for ban
+	Action   string `json:"action"` // see crowdsec.change
+	Address  string `json:"address"`
+	Seconds  int    `json:"seconds"`  // for ban and limits
+	Attempts int    `json:"attempts"` // for limits
 }
 
 // refusal is an error that the admin can do something about, so they get to see it.
@@ -56,11 +57,17 @@ func (c *crowdsec) change(ctx context.Context, want change) error {
 		err = c.allow(ctx, want.Address)
 	case "unallow":
 		err = c.unallow(ctx, want.Address)
+	case "limits":
+		err = c.setLimits(ctx, limits{want.Attempts, want.Seconds})
+	case "block":
+		err = c.setBlocking(ctx, "on")
+	case "unblock":
+		err = c.setBlocking(ctx, "off")
 	default:
 		return refusal("The plugin asked for something this helper doesn't know")
 	}
 	if err == nil {
-		log.Printf("done for the plugin: %s %q", want.Action, want.Address)
+		log.Printf("done for the plugin: %s %q, %d seconds, %d attempts", want.Action, want.Address, want.Seconds, want.Attempts)
 	}
 	return err
 }

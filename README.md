@@ -39,14 +39,15 @@ right container, that it understands Silo's sign-in lines, that Silo sees
 [visitors' real addresses](#real-addresses), and that the bouncer, which does the blocking,
 is connected if blocking is on.
 
-You can also do the next two inside Silo, with [the plugin](#see-it-inside-silo).
+You can also do the next three inside Silo, with [the plugin](#see-it-inside-silo).
 
 Never ban another address: add it to `crowdsec/parsers/silo-allowlist.yaml`, then run
 `docker compose restart crowdsec`. For IPv6, add the whole `/64` under `cidr`.
 
 Unban someone: `docker compose exec crowdsec cscli decisions delete --ip 203.0.113.10`
 
-Stop blocking: `docker compose --profile enforce stop bouncer`
+Stop blocking: `docker compose --profile enforce stop bouncer`. To start it again, run
+`./setup.sh --block`.
 
 See what was detected: `docker compose exec crowdsec cscli alerts list`
 
@@ -122,10 +123,16 @@ An optional Silo plugin adds an admin page. It shows whether CrowdSec is reading
 whether blocking is on, here and at a reverse proxy, what was detected recently, and who is
 banned, why, and for how long.
 
-If you allow changes, you can also unban someone there, ban an address, and choose addresses
-that are never banned. That works right away, without a restart. Everyone who is an admin in
-Silo can then do that. `setup.sh` asks about it. To change it later, run
-`./setup.sh --changes yes` or `./setup.sh --changes no`. The connection code stays the same.
+If you allow changes, you can also do these there. They work right away, without a restart:
+
+- Unban someone, or ban an address.
+- Choose addresses that are never banned.
+- Set how many wrong passwords lead to a ban, and how long it lasts.
+- Turn blocking on this machine on and off.
+
+Everyone who is an admin in Silo can then do that. `setup.sh` asks about it. To change it
+later, run `./setup.sh --changes yes` or `./setup.sh --changes no`. The connection code
+stays the same.
 
 Say yes to the plugin in `setup.sh`, and it prints a connection code. If you said no before,
 lose the code, or change `HELPER_ADDRESS` or `HELPER_PORT` in `.env`, run
@@ -155,6 +162,8 @@ The page is in the admin menu, under "Plugin apps".
 - The plugin asks a small helper container, which `setup.sh` starts next to CrowdSec. Silo's
   container can reach it, other machines can't. The helper can't use Docker or change the
   firewall. It answers what the page shows, and makes the changes above if you allow them.
+- If you allow changes, the bouncer also runs while blocking is off, so that the page can turn
+  it on. Until then, it adds nothing to the firewall.
 - The connection code contains the key for that. It's also in `.env`.
 - Like any Silo plugin, it runs with the same access as Silo itself.
 
@@ -180,7 +189,8 @@ For IPv6, `silo-bf-ipv6` and `silo-slow-bf-ipv6` do the same, but count and ban 
 whole `/64`. One connection usually gets at least that many addresses, so banning just
 one would be easy to get around.
 
-Bans last 4 hours, which is CrowdSec's default. A household shares one public
+Bans last 4 hours, which is CrowdSec's default. [The plugin](#see-it-inside-silo) can change
+that and the limit for `silo-bf`, from 3 to 20 failed sign-ins. A household shares one public
 address, or one IPv6 `/64`, so several people mistyping at once count together. Private
 LAN addresses are never banned by these rules.
 

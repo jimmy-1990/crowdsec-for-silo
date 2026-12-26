@@ -36,13 +36,18 @@ case "$*" in
   compose*"ps -aq bouncer") [ ! -e blocking ] || echo bouncer ;;
   *"enforce up"*--build) touch blocking ;;
   compose*port*) echo 172.17.0.1:8082 ;;
+  *"enforce rm"*) rm -f blocking ;;
+  *"cat /settings/blocking") cat switch 2>/dev/null ;;
+  *"echo on > /settings/blocking") echo on > switch ;;
+  *"echo off > /settings/blocking") echo off > switch ;;
   *exec*) cat > /dev/null
     case "$*" in *"bouncers inspect"*) [ -e key ] ;; esac ;;
 esac
 """
 CHECK = """#!/bin/sh
 echo "OK    CrowdSec is reading Silo's log"
-[ ! -e "$(dirname "$0")/blocking" ] || echo "OK    Blocking is on"
+cd "$(dirname "$0")"
+[ ! -e blocking ] || [ "$(cat switch)" = off ] || echo "OK    Blocking is on"
 """
 
 
@@ -111,7 +116,7 @@ class Setup(unittest.TestCase):
         return re.search(rf"^{name}=(.*)$", self.env.read_text(), re.M).group(1)
 
     def start_over(self):
-        for name in (".env", "crowdsec/parsers/silo-allowlist.yaml", "blocking", "key", "calls"):
+        for name in (".env", "crowdsec/parsers/silo-allowlist.yaml", "blocking", "switch", "key", "calls"):
             (self.dir / name).unlink(missing_ok=True)
 
     def test_finds_the_only_silo(self):
@@ -332,6 +337,29 @@ class Setup(unittest.TestCase):
         self.assertEqual(self.allowlist.stat().st_mode & 0o777, 0o644)
         self.assertEqual(self.run_setup("--changes", "maybe"), 1, self.output)
         self.assertIn("needs yes or no", self.output)
+
+    def test_blocking_switch(self):
+        """Allowing changes starts the bouncer, but never turns blocking on or off."""
+        def switch():
+            return (self.dir / "switch").read_text().strip()
+        self.assertEqual(self.run_setup("--changes", "yes"), 0, self.output)
+        self.assertTrue((self.dir / "blocking").exists())
+        self.assertEqual(switch(), "off")
+        self.assertNotIn("Blocking is on", self.output)
+        self.assertEqual(self.run_setup("--changes", "no"), 0, self.output)
+        self.assertFalse((self.dir / "blocking").exists())
+
+        self.assertEqual(self.run_setup("--changes", "yes"), 0, self.output)
+        self.sign_in(ip="203.0.113.7")
+        self.assertEqual(self.run_setup(answers=["", "y", "n"]), 0, self.output)
+        self.assertIn("Turn on blocking?", self.output)
+        self.assertEqual(switch(), "off")
+        self.assertEqual(self.run_setup("--block"), 0, self.output)
+        self.assertEqual(switch(), "on")
+        self.assertIn("OK    Blocking is on", self.output)
+        for changes in ("yes", "no"):
+            self.assertEqual(self.run_setup("--changes", changes), 0, self.output)
+            self.assertIn("OK    Blocking is on", self.output)
 
     def test_plugin_keeps_other_settings(self):
         self.assertEqual(self.run_setup(), 0, self.output)
