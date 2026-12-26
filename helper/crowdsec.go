@@ -1,0 +1,225 @@
+package main
+
+import (
+	"bufio"
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os/exec"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	maxAlerts = 50
+	// A bouncer asks for bans every 10 seconds. check.sh uses the same limit.
+	connectedFor = 5 * time.Minute
+	timeout      = 8 * time.Second // the plugin waits 10
+)
+
+type crowdsec struct {
+	cscli      []string
+	metricsURL string
+
+	mu   sync.Mutex
+	last *reading
+}
+
+// reading says how far CrowdSec is with Silo's log. The counts start over when it restarts.
+type reading struct {
+	Lines  int        `json:"lines"`
+	Unread int        `json:"unread"` // sign-in lines it didn't understand
+	Last   *time.Time `json:"last"`   // when the helper last saw new lines
+}
+
+type bouncer struct {
+	Name      string     `json:"name"`
+	Address   string     `json:"address"`
+	LastPull  *time.Time `json:"last_pull"`
+	Connected bool       `json:"connected"`
+}
+
+type alert struct {
+	At       time.Time `json:"at"`
+	Address  string    `json:"address"`
+	Scenario string    `json:"scenario"`
+	Events   int       `json:"events"`
+}
+
+type ban struct {
+	Address  string `json:"address"`
+	Scenario string `json:"scenario"`
+	Manual   bool   `json:"manual"`
+	Seconds  int    `json:"seconds"` // time left
+}
+
+func (c *crowdsec) status(ctx context.Context) (*status, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	var s status
+	var errs [4]error
+	var wg sync.WaitGroup
+	wg.Go(func() { s.Reading, errs[0] = c.read(ctx) })
+	wg.Go(func() { s.Bouncers, errs[1] = c.bouncers(ctx) })
+	wg.Go(func() { s.Alerts, errs[2] = c.alerts(ctx) })
+	wg.Go(func() { s.Bans, errs[3] = c.bans(ctx) })
+	wg.Wait()
+	return &s, errors.Join(errs[:]...)
+}
+
+// run asks cscli for JSON. It never goes through a shell.
+func (c *crowdsec) run(ctx context.Context, into any, args ...string) error {
+	args = append(append(slices.Clone(c.cscli[1:]), args...), "-o", "json")
+	out, err := exec.CommandContext(ctx, c.cscli[0], args...).Output()
+	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			return fmt.Errorf("cscli %s: %w: %s", args, err, exit.Stderr)
+		}
+		return fmt.Errorf("cscli %s: %w", args, err)
+	}
+	if err := json.Unmarshal(out, into); err != nil {
+		return fmt.Errorf("cscli %s: %w", args, err)
+	}
+	return nil
+}
+
+// read gets the counters from CrowdSec's metrics page.
+func (c *crowdsec) read(ctx context.Context) (reading, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.metricsURL, nil)
+	if err != nil {
+		return reading{}, err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return reading{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return reading{}, fmt.Errorf("metrics: HTTP status %d", resp.StatusCode)
+	}
+	var now reading
+	lines := bufio.NewScanner(resp.Body)
+	for lines.Scan() {
+		line := lines.Text()
+		var count *int
+		switch {
+		case strings.HasPrefix(line, "cs_dockersource_hits_total{"):
+			count = &now.Lines
+		case strings.HasPrefix(line, "cs_node_hits_total{") &&
+			(strings.Contains(line, `name="local/silo-unread"`) || strings.Contains(line, `name="local/silo-missed"`)):
+			count = &now.Unread
+		default:
+			continue
+		}
+		value, err := strconv.ParseFloat(line[strings.LastIndexByte(line, ' ')+1:], 64)
+		if err != nil {
+			return reading{}, fmt.Errorf("metrics: %w", err)
+		}
+		*count += int(value)
+	}
+	if err := lines.Err(); err != nil {
+		return reading{}, fmt.Errorf("metrics: %w", err)
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.last != nil { // the first time, the lines can be old
+		now.Last = c.last.Last
+		if now.Lines != c.last.Lines && now.Lines > 0 {
+			at := time.Now().UTC()
+			now.Last = &at
+		}
+	}
+	c.last = &now
+	return now, nil
+}
+
+// bouncers lists what does the blocking. "silo" is the one on this machine.
+func (c *crowdsec) bouncers(ctx context.Context) ([]bouncer, error) {
+	var all []struct {
+		Name     string     `json:"name"`
+		Address  string     `json:"ip_address"`
+		LastPull *time.Time `json:"last_pull"`
+	}
+	if err := c.run(ctx, &all, "bouncers", "list"); err != nil {
+		return nil, err
+	}
+	latest := map[string]bouncer{}
+	for _, b := range all {
+		// A key used from a second address is listed as name@address.
+		name, _, _ := strings.Cut(b.Name, "@")
+		if name == "silo-plugin" { // the plugin's key before it used this helper
+			continue
+		}
+		if old, ok := latest[name]; ok && (b.LastPull == nil || old.LastPull != nil && old.LastPull.After(*b.LastPull)) {
+			continue
+		}
+		latest[name] = bouncer{name, b.Address, b.LastPull, b.LastPull != nil && time.Since(*b.LastPull) < connectedFor}
+	}
+	found := []bouncer{}
+	for _, b := range latest {
+		found = append(found, b)
+	}
+	slices.SortFunc(found, func(a, b bouncer) int { return cmp.Compare(a.Name, b.Name) })
+	return found, nil
+}
+
+// cscliAlert is what both cscli alerts and cscli decisions list. Neither includes the
+// community blocklist, which holds thousands of addresses.
+type cscliAlert struct {
+	CreatedAt time.Time `json:"created_at"`
+	Scenario  string    `json:"scenario"`
+	Events    int       `json:"events_count"`
+	Source    struct {
+		Value string `json:"value"`
+	} `json:"source"`
+	Decisions []struct {
+		Duration string `json:"duration"`
+		Origin   string `json:"origin"`
+		Scenario string `json:"scenario"`
+		Type     string `json:"type"`
+		Value    string `json:"value"`
+	} `json:"decisions"`
+}
+
+func (c *crowdsec) alerts(ctx context.Context) ([]alert, error) {
+	var all []cscliAlert
+	if err := c.run(ctx, &all, "alerts", "list", "--limit", strconv.Itoa(maxAlerts)); err != nil {
+		return nil, err
+	}
+	alerts := []alert{}
+	for _, a := range all {
+		alerts = append(alerts, alert{a.CreatedAt, a.Source.Value, a.Scenario, a.Events})
+	}
+	slices.SortStableFunc(alerts, func(a, b alert) int { return b.At.Compare(a.At) })
+	return alerts, nil
+}
+
+func (c *crowdsec) bans(ctx context.Context) ([]ban, error) {
+	var all []cscliAlert
+	if err := c.run(ctx, &all, "decisions", "list", "--limit", "0"); err != nil {
+		return nil, err
+	}
+	bans := []ban{}
+	for _, a := range all {
+		for _, d := range a.Decisions {
+			left, err := time.ParseDuration(d.Duration)
+			if err != nil {
+				return nil, fmt.Errorf("ban on %s: %w", d.Value, err)
+			}
+			if d.Type == "ban" && left > 0 {
+				bans = append(bans, ban{d.Value, d.Scenario, d.Origin == "cscli", int(left.Seconds())})
+			}
+		}
+	}
+	return bans, nil
+}

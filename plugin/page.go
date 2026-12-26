@@ -14,13 +14,13 @@ const maxRows = 500
 //go:embed page.html
 var pageHTML string
 
-var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"left": left}).Parse(pageHTML))
+var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"left": left, "ago": ago}).Parse(pageHTML))
 
 type page struct {
 	Configured bool
 	Problem    string
-	Bans       []ban
 	Total      int
+	overview
 }
 
 func (p page) render() ([]byte, error) {
@@ -29,6 +29,10 @@ func (p page) render() ([]byte, error) {
 	var out bytes.Buffer
 	err := pageTemplate.Execute(&out, p)
 	return out.Bytes(), err
+}
+
+func ago(t time.Time) string {
+	return left(time.Since(t)) + " ago"
 }
 
 func left(d time.Duration) string {

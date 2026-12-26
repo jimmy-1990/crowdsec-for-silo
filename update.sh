@@ -32,7 +32,7 @@ fi
 bouncer=$(docker compose --profile enforce ps -aq bouncer)
 state=
 [ -z "$bouncer" ] || state=$(docker inspect --type container --format '{{.State.Status}}' "$bouncer")
-docker compose up -d
+docker compose up -d --build
 docker compose restart crowdsec # it only reads its rules when it starts
 case "$state" in
   ''|created|exited) ;;

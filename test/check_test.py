@@ -55,18 +55,22 @@ class Check(unittest.TestCase):
         cls.dir = pathlib.Path(temp.name)
         for name in ("setup.sh", "check.sh", ".env.example", "docker-compose.yml"):
             shutil.copy(ROOT / name, cls.dir)
-        for name in ("crowdsec", "bouncer"):
+        for name in ("crowdsec", "bouncer", "helper"):
             shutil.copytree(ROOT / name, cls.dir / name,
                             ignore=shutil.ignore_patterns("silo-allowlist.yaml"))
         (cls.dir / "docker-compose.override.yml").write_text(OVERRIDE)
         with socket.socket() as free:
             free.bind(("127.0.0.1", 0))
             port = free.getsockname()[1]
+            with socket.socket() as second:
+                second.bind(("127.0.0.1", 0))
+                helper_port = second.getsockname()[1]
         cls.environ = {**os.environ, "COMPOSE_PROJECT_NAME": PROJECT, "LAPI_PORT": str(port),
+                       "HELPER_PORT": str(helper_port),
                        "DISABLE_ONLINE_API": "true"}
         cls.addClassCleanup(docker, "rm", "-f", SILO)
         cls.silo()
-        cls.addClassCleanup(cls.compose, "--profile", "enforce", "down", "-v", "--rmi", "local")
+        cls.addClassCleanup(cls.compose, "--profile", "*", "down", "-v", "--rmi", "local")
         subprocess.run([cls.dir / "setup.sh", "--no-input", "--container", SILO],
                        check=True, env=cls.environ, stdout=subprocess.DEVNULL)
         cls.wait(lambda: "OK    CrowdSec is running" in cls.check()[1])
@@ -207,8 +211,23 @@ class Check(unittest.TestCase):
         self.assertCheck(0, "OK    Bouncer 'proxy' at 127.0.0.1", "NOTE  Blocking is off")
         self.assertNotIn("can't stop visitors", self.check()[1])
 
-    def test_silo_plugin(self):
-        """It only asks for bans while someone looks at its page, which is no problem."""
+    def test_plugin_helper(self):
+        self.silo(sign_in())
+        self.assertNotIn("helper", self.check()[1])
+        env = self.dir / ".env"
+        saved = env.read_text()
+        self.addCleanup(env.write_text, saved)
+        env.write_text(saved.replace("COMPOSE_PROFILES=", "COMPOSE_PROFILES=plugin")
+                       .replace("PLUGIN_KEY=", "PLUGIN_KEY=helper-test"))
+        self.assertCheck(1, "FAIL  The Silo plugin's helper isn't answering")
+        self.compose("up", "-d", "--build")
+        self.addCleanup(self.compose, "rm", "-sf", "helper")
+        self.wait(lambda: "OK    The Silo plugin's helper is running" in self.check()[1])
+        self.assertCheck(0)
+        self.assertEqual(self.check("--quiet"), (0, ""))
+
+    def test_old_plugin_key(self):
+        """v0.1.0's plugin only asked for bans while someone looked at its page."""
         self.silo(sign_in())
         self.compose("exec", "-T", "crowdsec", "cscli", "bouncers", "add", "silo-plugin")
         self.addCleanup(self.compose, "exec", "-T", "crowdsec", "cscli", "bouncers", "delete",

@@ -25,7 +25,7 @@ cd crowdsec-for-silo
 That shows whether detection works, and which address Silo sees for you, so that you can't
 lock yourself out. Then it asks whether to turn on blocking. Until you say yes, it only
 detects and blocks nothing. It also asks whether you want to
-[see bans inside Silo](#see-bans-inside-silo).
+[see all this inside Silo](#see-it-inside-silo).
 
 If people reach Silo through a reverse proxy on another machine, say no to blocking and
 [block there instead](#block-at-a-reverse-proxy).
@@ -55,7 +55,7 @@ restarts what's needed, and checks that everything still works. What changed is 
 [CHANGELOG.md](CHANGELOG.md).
 
 To remove everything, including the ban list, run
-`docker compose --profile enforce down -v`, then delete the folder. If blocking was on,
+`docker compose --profile "*" down -v`, then delete the folder. If blocking was on,
 an empty firewall table, `crowdsec6-silo`, stays until the next reboot. It blocks nothing.
 
 ## Keep checking
@@ -114,14 +114,15 @@ If `LAPI_ADDRESS` belongs to a VPN, the VPN has to be up before Docker starts.
 If visitors come through Cloudflare's proxy or a tunnel, the proxy's firewall doesn't see
 their addresses either, so this can't block them.
 
-## See bans inside Silo
+## See it inside Silo
 
-An optional Silo plugin adds an admin page that shows who is banned, why, and for how
-long. It only reads.
+An optional Silo plugin adds an admin page. It shows whether CrowdSec is reading Silo's log,
+whether blocking is on, here and at a reverse proxy, what was detected recently, and who is
+banned, why, and for how long. It only reads.
 
-Say yes to the plugin in `setup.sh`, and it prints a connection code. It lets Silo's
-container reach CrowdSec, without opening it to other machines. If you said no before, lose
-the code, or ever change `LAPI_ADDRESS` or `LAPI_PORT`, run `./setup.sh --plugin`.
+Say yes to the plugin in `setup.sh`, and it prints a connection code. If you said no before,
+lose the code, or change `HELPER_ADDRESS` or `HELPER_PORT` in `.env`, run
+`./setup.sh --plugin`.
 
 Then in Silo:
 
@@ -140,16 +141,22 @@ The page is in the admin menu, under "Plugin apps".
 
 - It lists the bans from the rules here and the ones you added by hand, not the community
   blocklist, which holds thousands of addresses.
-- It can't tell whether blocking is on, or whether Silo's log is being read. `check.sh` can.
-- The connection code contains a key that can read the ban list, but can't change it.
+- `check.sh` checks more, such as whether Silo sees visitors' real addresses.
+- The plugin asks a small helper container, which `setup.sh` starts next to CrowdSec. Silo's
+  container can reach it, other machines can't. The helper can't use Docker or change the
+  firewall, and it only answers this one question.
+- The connection code contains the key for that. It's also in `.env`.
 - Like any Silo plugin, it runs with the same access as Silo itself.
 
 Silo checks for a new version once a day and installs it. To be asked first, change "Update
 automatically" on the plugin's page. If you installed the plugin by uploading its file, it
 doesn't update: uninstall it, then follow the steps above. That clears its settings.
 
-To remove it, uninstall it in Silo, then delete its key:
-`docker compose exec crowdsec cscli bouncers delete silo-plugin`
+Did you set up the plugin with v0.1.0? It keeps showing the bans. For the rest, run
+`./update.sh`, then `./setup.sh --plugin`, and paste the new code into the plugin's settings.
+
+To remove it, uninstall it in Silo, then run `docker compose rm -sf helper` and empty
+`COMPOSE_PROFILES` and `PLUGIN_KEY` in `.env`.
 
 ## What gets banned
 
@@ -237,15 +244,17 @@ newer, and all but the first need Docker. They use temporary containers and leav
 your firewall's own rules alone. The install test runs privileged containers.
 The sign-in cases are in `test/lines.py`.
 
-The plugin is in `plugin/` and needs Go: `make -C plugin test e2e build`. The `e2e` part
-starts it the way Silo does, next to a real CrowdSec container.
+The plugin is in `plugin/` and its helper in `helper/`. They need Go:
+`make -C plugin test e2e build`. The `e2e` part starts the plugin the way Silo does, next to
+the helper and a real CrowdSec container.
 
 ## Licenses
 
 This repository is MIT. It bundles no third-party code. The released plugin files contain
 other open source software, listed in `THIRD_PARTY_LICENSES.txt` next to them. The images
 and the bouncer are downloaded from their publishers when you install: CrowdSec and its firewall
-bouncer are MIT, docker-socket-proxy is Apache-2.0. The community blocklist belongs
+bouncer are MIT, docker-socket-proxy is Apache-2.0. The plugin's helper is built on your
+machine, with Go's official image. The community blocklist belongs
 to CrowdSec and comes under their terms; this repository does not redistribute it.
 
 CrowdSec and Silo are trademarks of their respective owners.

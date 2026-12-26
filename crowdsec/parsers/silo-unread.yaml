@@ -1,0 +1,8 @@
+# Counts sign-in lines that silo-logs.yaml couldn't read, for the Silo plugin. A line only
+# gets here if that failed. Bans nobody.
+name: local/silo-unread
+description: "Count Silo sign-in lines that couldn't be read"
+filter: "evt.Parsed.program == 'silo' && evt.Parsed.message contains '/auth/login'"
+statics:
+  - meta: silo_unread
+    value: "yes"

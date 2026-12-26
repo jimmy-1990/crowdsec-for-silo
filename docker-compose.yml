@@ -27,6 +27,8 @@ services:
     volumes:
       - ./crowdsec/acquis.yaml:/etc/crowdsec/acquis.d/silo.yaml:ro
       - ./crowdsec/parsers/silo-logs.yaml:/etc/crowdsec/parsers/s01-parse/silo-logs.yaml:ro
+      - ./crowdsec/parsers/silo-unread.yaml:/etc/crowdsec/parsers/s01-parse/silo-unread.yaml:ro
+      - ./crowdsec/parsers/silo-missed.yaml:/etc/crowdsec/parsers/s02-enrich/silo-missed.yaml:ro
       - ./crowdsec/parsers/silo-private-ipv6.yaml:/etc/crowdsec/parsers/s02-enrich/silo-private-ipv6.yaml:ro
       # Written by setup.sh. Without it, stop with an error instead of mounting an empty folder.
       - type: bind
@@ -53,6 +55,28 @@ services:
       BOUNCER_KEY: ${BOUNCER_KEY:?run ./setup.sh first}
       LAPI_ADDRESS: ${LAPI_ADDRESS:-127.0.0.1}
       LAPI_PORT: ${LAPI_PORT:-8081}
+
+  # Answers the Silo plugin. It has no access to Docker or to the firewall.
+  helper:
+    profiles: [plugin]
+    build:
+      context: ./helper
+      args:
+        CROWDSEC: crowdsecurity/crowdsec:v1.8.3 # the same as above
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      PLUGIN_KEY: ${PLUGIN_KEY:-}
+    ports:
+      - "${HELPER_ADDRESS:-127.0.0.1}:${HELPER_PORT:-8082}:8080"
+    volumes:
+      - crowdsec-config:/etc/crowdsec:ro
+      - crowdsec-data:/var/lib/crowdsec/data
+    networks: [outbound]
 
 networks:
   socket:

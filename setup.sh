@@ -1,7 +1,7 @@
 #!/bin/sh
 # Sets everything up: finds Silo, starts CrowdSec, tries it with a real sign-in, and turns
 # on blocking if you want it. Safe to run again: it never overwrites .env or the allowlist.
-# For the Silo plugin, it can change LAPI_ADDRESS in .env.
+# For the Silo plugin, it adds settings to .env.
 set -euf
 cd "$(dirname "$0")"
 allowlist=crowdsec/parsers/silo-allowlist.yaml
@@ -132,7 +132,7 @@ E
 }
 
 ask_plugin() {
-  printf "\nAn optional plugin can show who is banned on a page in Silo's admin area.\n"
+  printf "\nAn optional plugin can show in Silo's admin area who is banned and whether this works.\n"
   printf 'Use the plugin? [y/N] '
   read -r answer || die "Cancelled, nothing written."
   case "$answer" in [Yy]|[Yy][Ee][Ss]) plugin=yes ;; esac
@@ -169,8 +169,10 @@ E
   } > "$allowlist"
 }
 
+random_key() { head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
+
 write_env() {
-  key=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
+  key=$(random_key)
   offline=false
   [ "$sharing" = yes ] || offline=true
   (
@@ -190,20 +192,26 @@ docker_address() {
     grep -E '^[0-9]+\.[0-9.]+$' | head -n 1
 }
 
-# Changes nothing if CrowdSec already listens on an address that Silo might reach.
-open_api() {
-  case "$(setting LAPI_ADDRESS)" in ''|127.*|localhost) ;; *) return 0 ;; esac
-  address=$(docker_address) || true
-  [ -n "$address" ] || die "Couldn't find Docker's own address on this machine. In .env, set LAPI_ADDRESS to this
+set_setting() {
+  others=$(grep -v "^$1=" .env)
+  printf '%s\n%s=%s\n' "$others" "$1" "$2" > .env
+}
+
+# Turns on the helper that answers the plugin. Changes only what isn't set yet.
+prepare_plugin() {
+  case "$(setting HELPER_ADDRESS)" in
+    ''|127.*|localhost)
+      address=$(docker_address) || true
+      [ -n "$address" ] || die "Couldn't find Docker's own address on this machine. In .env, set HELPER_ADDRESS to this
 machine's private address, then run: ./setup.sh --plugin"
-  if [ "$ask" = yes ] && [ "$need_env" = no ]; then
-    printf 'CrowdSec only listens on 127.0.0.1, which Silo cannot reach from its container.\n'
-    printf 'Switch to %s, which only this machine can reach, and restart CrowdSec? [Y/n] ' "$address"
-    read -r answer || die "Cancelled, nothing changed."
-    case "$answer" in ''|[Yy]|[Yy][Ee][Ss]) ;; *) die "Cancelled, nothing changed." ;; esac
-  fi
-  new=$(grep -v '^LAPI_ADDRESS=' .env)
-  printf '%s\nLAPI_ADDRESS=%s\n' "$new" "$address" > .env
+      set_setting HELPER_ADDRESS "$address" ;;
+  esac
+  [ -n "$(setting PLUGIN_KEY)" ] || set_setting PLUGIN_KEY "helper-$(random_key)"
+  profiles=$(setting COMPOSE_PROFILES)
+  case ",$profiles," in
+    *,plugin,*) ;;
+    *) set_setting COMPOSE_PROFILES "${profiles:+$profiles,}plugin" ;;
+  esac
 }
 
 blocking_is_on() {
@@ -216,11 +224,11 @@ blocking_is_on() {
 
 start_crowdsec() {
   echo "Starting CrowdSec. The first time, it has to be downloaded."
+  docker compose up -d --build ||
+    die "Couldn't start CrowdSec, see above. If a port is taken, change LAPI_PORT or HELPER_PORT in
+.env. Then run ./setup.sh again."
   # The bouncer uses the same address as the API, so if it's on, it has to follow a change.
-  if blocking_is_on; then set -- --profile enforce; else set --; fi
-  docker compose "$@" up -d ||
-    die "Couldn't start CrowdSec, see above. If its port is taken, change LAPI_PORT in .env. Then run
-./setup.sh again."
+  if blocking_is_on; then docker compose --profile enforce up -d; fi
   wait_for_crowdsec
 }
 
@@ -362,27 +370,22 @@ turn_on_blocking() {
   wait_for_check "OK    Blocking is on" 20 || true # the check at the end says what's wrong
 }
 
-# Puts what the Silo plugin needs in $code. Empty if it keeps the one it has.
+# Puts what the Silo plugin needs in $code.
 connect_plugin() {
-  url=http://$(docker compose port crowdsec 8080)
+  tries=0
+  until docker compose exec -T helper wget -q -T 5 -O /dev/null http://127.0.0.1:8080/health </dev/null 2>/dev/null; do
+    tries=$((tries + 1))
+    [ "$tries" -lt 30 ] || die "The plugin's helper isn't answering. Look at: docker compose logs helper"
+    sleep 2
+  done
+  url=http://$(docker compose port helper 8080)
   # Try it from Silo's own network, with the CrowdSec image because it has wget.
   image=$(docker inspect --format '{{.Config.Image}}' "$(docker compose ps -q crowdsec)")
   docker run --rm --network "container:$silo" --entrypoint wget "$image" \
     -q -T 5 -O /dev/null "$url/health" ||
-    die "Silo can't reach CrowdSec at $url. A firewall on this machine may be blocking
-containers. If you changed LAPI_ADDRESS in .env yourself, check that too."
-  if crowdsec cscli bouncers inspect silo-plugin >/dev/null 2>&1; then
-    printf '\nThe plugin already has a connection code, and it cannot be shown again.\n'
-    if [ "$ask" = no ]; then
-      echo "To get a new one: docker compose exec crowdsec cscli bouncers delete silo-plugin"
-      echo "Then run this again."
-      return 0
-    fi
-    yes_no "Make a new one? The old one stops working." || return 0
-    crowdsec cscli bouncers delete silo-plugin
-  fi
-  key=$(crowdsec cscli bouncers add silo-plugin -o raw) || die "Couldn't make a connection code."
-  code="$url#$key"
+    die "Silo can't reach the plugin's helper at $url. A firewall on this machine may be
+blocking containers. If you changed HELPER_ADDRESS in .env yourself, check that too."
+  code="$url#$(setting PLUGIN_KEY)"
 }
 
 container= allow= ask=yes block=no plugin=no sharing= line= code=
@@ -433,7 +436,7 @@ fi
 [ "$need_allowlist" = yes ] && { write_allowlist; echo "Wrote $allowlist"; }
 [ "$need_env" = yes ] && { write_env; echo "Wrote .env"; }
 
-[ "$plugin" = yes ] && open_api
+[ "$plugin" = yes ] && prepare_plugin
 start_crowdsec
 if [ "$try" = yes ]; then
   try_sign_in
@@ -458,9 +461,16 @@ Paste this connection code into the plugin's settings in Silo. Treat it like a p
 
   $code
 
-The README has the steps, under "See bans inside Silo".
+The README has the steps, under "See it inside Silo".
 E
+  if crowdsec cscli bouncers inspect silo-plugin >/dev/null 2>&1; then
+    cat <<'E'
+
+This replaces the code from v0.1.0. When the plugin accepts the new one, delete the old one:
+  docker compose exec crowdsec cscli bouncers delete silo-plugin
+E
+  fi
 elif [ "$plugin" = no ]; then
-  printf '\nTo see the bans inside Silo too: ./setup.sh --plugin\n'
+  printf '\nTo see all this inside Silo too: ./setup.sh --plugin\n'
 fi
 exit "$result"

@@ -5,6 +5,8 @@ One host runs Silo, the other a reverse proxy. Both are containers, so blocking 
 real firewall and real published ports without touching the firewall of this machine.
 Needs Docker and internet access, and runs those containers with --privileged.
 """
+import datetime
+import json
 import os
 import pty
 import re
@@ -13,6 +15,7 @@ import subprocess
 import time
 import unittest
 
+from lines import CASES, line
 from run import ROOT, docker
 
 NAME = f"silo-install-{os.getpid()}"
@@ -68,6 +71,10 @@ configs:
         }}
       }}
 """
+
+
+def sign_in_line(**changes):
+    return line(CASES[0]._replace(**changes), datetime.datetime.now(datetime.timezone.utc))
 
 
 class Install(unittest.TestCase):
@@ -213,14 +220,11 @@ class Install(unittest.TestCase):
                     self.assertFalse(self.reaches(blocked, target), target)
                     self.assertTrue(self.reaches(other, target), target)
 
-    def assertPluginWorks(self, output):
-        """Can Silo's container read the bans with what setup.sh printed?"""
-        url, key = re.search(r"^  (http://\S+)#(\S+)$", output, re.M).groups()
-        self.host("docker compose exec -T crowdsec cscli decisions add --ip 203.0.113.10")
-        bans = self.host(f"docker exec silo-stack-silo-1 wget -q -O - --header 'X-Api-Key: {key}'"
-                         f" '{url}/v1/decisions?origins=crowdsec,cscli'")
-        self.unban("203.0.113.10")
-        self.assertIn("203.0.113.10", bans)
+    def plugin_status(self, output):
+        """What Silo's container gets from the helper with the code that setup.sh printed."""
+        url, key = re.search(r"^  (http://\S+)#(\S+?)\r?$", output, re.M).groups()
+        return json.loads(self.host(f"docker exec silo-stack-silo-1 wget -q -O - --header"
+                                    f" 'Authorization: Bearer {key}' '{url}/v1/status'"))
 
     def test_blocks_guessing(self):
         self.assertIn("The wrong password came from 198.18.79.9.", self.setup_output)
@@ -253,21 +257,43 @@ class Install(unittest.TestCase):
         self.host("docker compose --profile enforce up -d --build")
         self.addCleanup(self.host, "docker compose --profile enforce rm -sf bouncer")
         self.wait(lambda: "OK    Blocking is on" in self.check())
-        self.assertPluginWorks(self.host("./setup.sh --plugin"))
-        with self.subTest("other machines can't reach CrowdSec"):
+        output = self.host("./setup.sh --plugin")
+        self.assertIn("OK    The Silo plugin's helper is running", output)
+        self.assertEqual([(b["name"], b["connected"]) for b in self.plugin_status(output)["bouncers"]],
+                         [("silo", True)])
+        with self.subTest("other machines can't reach CrowdSec or the helper"):
             self.assertFalse(self.reaches("198.18.79.30", (NAME, 8081)))
-        with self.subTest("blocking still works"):
+            self.assertFalse(self.reaches("198.18.79.30", (NAME, 8082)))
+        with self.subTest("blocking still works, and the plugin gets to know"):
             self.assertBlocksGuessing([("198.18.79.30", "198.18.79.30", "198.18.79.31")], PUBLISHED)
-            self.assertNotIn("silo-plugin", self.check())
-            self.assertNotIn("isn't a private address", self.check())
-        with self.subTest("running it again keeps the key"):
-            self.assertIn("already has a connection code", self.host("./setup.sh --plugin"))
-        with self.subTest("all in one go on a new install"):
-            self.host("docker compose --profile enforce down -v &&"
-                      "rm .env crowdsec/parsers/silo-allowlist.yaml")
+            status = self.plugin_status(output)
+            self.assertIn("198.18.79.30", [b["address"] for b in status["bans"]])
+            self.assertIn("198.18.79.30", [a["address"] for a in status["alerts"]])
+            self.assertGreaterEqual(status["reading"]["lines"], 12)
+            self.assertEqual(status["reading"]["unread"], 0)
+        with self.subTest("it survives stopping and starting everything, and an update"):
+            self.host("docker compose stop && docker compose start")
+            self.wait(lambda: "OK    The Silo plugin's helper is running" in self.check())
+            self.host("docker compose stop crowdsec && docker compose start crowdsec")
+            self.assertIn("OK    The Silo plugin's helper is running", self.host("./update.sh --no-pull"))
+            self.plugin_status(output)
+        with self.subTest("running it again prints the same code"):
+            code = re.search(r"http://\S+#\S+", output).group()
+            self.assertIn(code, self.host("./setup.sh --plugin"))
+        with self.subTest("removing it, then all in one go on a new install"):
+            self.host("docker compose --profile '*' down -v")
+            self.assertEqual(self.host("docker ps -aq --filter label=com.docker.compose.project=crowdsec-for-silo"), "")
+            self.host("rm .env crowdsec/parsers/silo-allowlist.yaml")
             output = self.host("./setup.sh --no-input --no-sharing --block --plugin")
-            self.assertPluginWorks(output)
             self.assertIn("OK    Blocking is on", output)
+            self.assertEqual(self.plugin_status(output)["bans"], [])
+        with self.subTest("sign-ins that CrowdSec doesn't understand"):
+            self.addCleanup(self.silo, SILO + IPV6)  # check.sh fails while these are in the log
+            changed = sign_in_line().replace(" client_ip=", " remote_ip=")
+            renamed = sign_in_line(op="signIn")
+            self.host("docker exec -i silo-stack-silo-1 sh -c 'cat > /proc/1/fd/1'",
+                      input=f"{changed}\n{renamed}\n")
+            self.wait(lambda: self.plugin_status(output)["reading"]["unread"] == 2)
 
     def test_notices_hidden_ipv6_visitors(self):
         self.assertNotIn("IPv6", self.check())

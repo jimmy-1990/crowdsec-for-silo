@@ -1,6 +1,7 @@
 version: 2
 updates:
-  # CrowdSec and the socket proxy
+  # CrowdSec and the socket proxy. A new CrowdSec also has to go in the helper's build args,
+  # in the same file. A test fails until it does.
   - package-ecosystem: docker-compose
     directory: /
     schedule:
@@ -8,6 +9,11 @@ updates:
   # Alpine base image. The bouncer's own version and checksums are updated by hand.
   - package-ecosystem: docker
     directory: /bouncer
+    schedule:
+      interval: weekly
+  # Go, to build the helper
+  - package-ecosystem: docker
+    directory: /helper
     schedule:
       interval: weekly
   - package-ecosystem: gomod

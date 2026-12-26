@@ -13,7 +13,7 @@
   a { color: inherit; }
   h1 { margin: 1rem 0; font-size: 1.75rem; }
   h2 { margin: 2rem 0 .5rem; font-size: 1.15rem; }
-  .status { padding: .75rem 1rem; border-left: 4px solid; border-radius: 4px; background: #1c1c20; overflow-wrap: anywhere; }
+  .status { margin: .5rem 0; padding: .75rem 1rem; border-left: 4px solid #6b7280; border-radius: 4px; background: #1c1c20; overflow-wrap: anywhere; }
   .good { border-color: #4ade80; }
   .bad { border-color: #f87171; }
   .scroll { overflow-x: auto; }
@@ -35,7 +35,9 @@
   <p class="status bad">{{.Problem}}.</p>
   <p class="note">Guessing may still be detected and blocked. This page just can't tell.</p>
 {{- else}}
-  <p class="status good">CrowdSec is answering.</p>
+{{- range .Checks}}
+  <p class="status {{.Class}}">{{.Text}}</p>
+{{- end}}
   <h2>Banned now: {{.Total}}</h2>
 {{- if .Bans}}
   <div class="scroll">
@@ -56,9 +58,28 @@
 {{- else}}
   <p>Nobody is banned right now.</p>
 {{- end}}
-  <p class="note">Addresses from CrowdSec's community blocklist aren't listed. This page can't tell whether
-  blocking is on, or whether Silo's log is being read. For that, run <code>./check.sh</code> in the
-  crowdsec-for-silo folder.</p>
+  <p class="note">Addresses from CrowdSec's community blocklist aren't listed.</p>
+{{- if .OnlyBans}}
+  <p class="status">To also see whether blocking is on, whether Silo's log is being read, and recent
+  alerts, run <code>./update.sh</code> and then <code>./setup.sh --plugin</code> in the crowdsec-for-silo
+  folder. Paste the new connection code into this plugin's settings.</p>
+{{- else}}
+  <h2>Recent alerts</h2>
+{{- if .Alerts}}
+  <div class="scroll">
+  <table>
+    <thead><tr><th>When</th><th>Address</th><th>Reason</th><th>Attempts</th></tr></thead>
+    <tbody>
+{{- range .Alerts}}
+      <tr><td>{{ago .At}}</td><td>{{.Address}}</td><td>{{.Reason}}</td><td>{{.Events}}</td></tr>
+{{- end}}
+    </tbody>
+  </table>
+  </div>
+{{- else}}
+  <p>Nothing was detected recently.</p>
+{{- end}}
+{{- end}}
 {{- end}}
 </main>
 </body>
