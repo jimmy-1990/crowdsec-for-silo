@@ -40,9 +40,13 @@ type status struct {
 	Blocking string `json:"blocking"`
 	Changes  bool   `json:"changes"`  // whether the plugin can make changes
 	CanFind  bool   `json:"can_find"` // helpers before v0.5.0 don't know find
+	// Missing in helpers before v0.6.0.
+	Lists []blocklist `json:"lists"`
+	// Whether the bouncer on this machine blocks them, as they are now.
+	ListsBlocked bool `json:"lists_blocked"`
 }
 
-func newHandler(key string, changes bool, getStatus func(context.Context) (*status, error), makeChange func(context.Context, change) error, find func(context.Context, string) (*visitor, error)) http.Handler {
+func newHandler(key string, changes bool, getStatus func(context.Context) (*status, error), makeChange func(context.Context, change) error, find func(context.Context, string) (*visitor, error), lookup func(context.Context, string) (*found, error)) http.Handler {
 	want := sha256.Sum256([]byte(key))
 	withKey := func(next http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
@@ -121,6 +125,20 @@ func newHandler(key string, changes bool, getStatus func(context.Context) (*stat
 		}
 		answer(w, v)
 	}))
+	mux.HandleFunc("POST /v1/lookup", withKey(func(w http.ResponseWriter, r *http.Request) {
+		var want struct {
+			Address string `json:"address"`
+		}
+		if !accept(w, r, &want) {
+			return
+		}
+		f, err := lookup(r.Context(), want.Address)
+		if err != nil {
+			failed(w, err)
+			return
+		}
+		answer(w, f)
+	}))
 	return mux
 }
 
@@ -130,6 +148,13 @@ func main() {
 		log.Fatal("PLUGIN_KEY is empty. Run ./setup.sh --plugin")
 	}
 	c := &crowdsec{cscli: []string{"cscli", "-c", configFile}, yq: "yq", allowFile: allowFile, settings: settings, metricsURL: metricsURL}
+	c.blocklists = newBlocklists(settings, publicClient(), c.never)
+	go func() {
+		for {
+			c.blocklists.follow(context.Background())
+			time.Sleep(time.Minute)
+		}
+	}()
 	go func() {
 		for {
 			_, _ = c.read(context.Background()) // an error shows up when someone asks
@@ -138,7 +163,7 @@ func main() {
 	}()
 	server := &http.Server{
 		Addr:              ":8080",
-		Handler:           newHandler(key, os.Getenv("PLUGIN_CHANGES") == "yes", c.status, c.change, c.find),
+		Handler:           newHandler(key, os.Getenv("PLUGIN_CHANGES") == "yes", c.status, c.change, c.find, c.lookup),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      30 * time.Second,

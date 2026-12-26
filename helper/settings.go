@@ -150,8 +150,11 @@ func (c *crowdsec) setting(name string) string {
 
 // set replaces the whole file at once, so that nobody reads half of it.
 func (c *crowdsec) set(name, text string) error {
-	path := filepath.Join(c.settings, name)
-	if err := os.WriteFile(path+".new", []byte(text), 0o644); err != nil {
+	return replaceFile(filepath.Join(c.settings, name), []byte(text))
+}
+
+func replaceFile(path string, text []byte) error {
+	if err := os.WriteFile(path+".new", text, 0o644); err != nil {
 		return err
 	}
 	return os.Rename(path+".new", path)

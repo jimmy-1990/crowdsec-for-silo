@@ -32,6 +32,8 @@ type crowdsec struct {
 	settings   string // folder, see settings.go
 	metricsURL string
 
+	blocklists *blocklists
+
 	changing sync.Mutex // one change at a time
 
 	mu   sync.Mutex
@@ -85,6 +87,7 @@ func (c *crowdsec) status(ctx context.Context) (*status, error) {
 	})
 	wg.Wait()
 	s.Limits, s.Blocking = c.limits(), c.blocking()
+	s.Lists, s.ListsBlocked = c.blocklists.list(), c.blocklists.blocked()
 	return &s, errors.Join(errs[:]...)
 }
 

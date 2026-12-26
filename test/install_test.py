@@ -327,6 +327,32 @@ class Install(unittest.TestCase):
             self.assertEqual([(v["address"], v["listed"]) for v in found],
                              [("198.18.79.37", ""), ("2001:db8:79:7::/64", ""), ("198.18.79.33", "198.18.79.33")])
             self.assertEqual(self.plugin_find(output, "0123456789abcdef0123456a"), "refused")
+        with self.subTest("blocklists"):
+            link = "https://raw.githubusercontent.com/stamparm/ipsum/master/levels/8.txt"  # a short one
+            self.assertTrue(self.plugin_change(output, action="list", url=link))
+            self.wait(lambda: self.plugin_status(output)["lists_blocked"])
+            self.assertGreater(self.plugin_status(output)["lists"][0]["entries"], 0)
+            # As if two visitors were on that list, too. The never-ban list wins.
+            more = "198.18.79.33\n198.18.79.38-198.18.79.39\n2001:db8:79:8::-2001:db8:79:8:ffff:ffff:ffff:ffff\n"
+            self.host("docker compose --profile plugin exec -T helper sh -c 'tee -a /settings/list-*'", input=more)
+            self.assertTrue(self.plugin_change(output, action="allow", address="198.18.79.38"))
+            for target in PUBLISHED, DIRECT:
+                self.wait(lambda: not self.reaches("198.18.79.39", target))
+                self.assertFalse(self.reaches("2001:db8:79:8::a", target))
+                self.assertTrue(self.reaches("198.18.79.38", target))
+                self.assertTrue(self.reaches("198.18.79.33", target))
+                self.assertTrue(self.reaches("198.18.79.40", target))
+            self.assertIn("OK    Blocking is on", self.host("./update.sh --no-pull"))
+            self.wait(lambda: not self.reaches("198.18.79.39"))
+            self.assertTrue(self.plugin_change(output, action="unblock"))
+            self.wait(lambda: self.reaches("198.18.79.39"))
+            self.assertNotIn("silo", self.host("docker compose --profile enforce exec -T bouncer nft list tables"))
+            self.assertTrue(self.plugin_change(output, action="block"))
+            self.wait(lambda: not self.reaches("198.18.79.39"))
+            self.assertTrue(self.plugin_change(output, action="unlist", url=link))
+            self.wait(lambda: self.reaches("198.18.79.39"))
+            self.assertTrue(self.reaches("2001:db8:79:8::a"))
+            self.assertTrue(self.plugin_change(output, action="list", url=link))  # for removing the plugin
         with self.subTest("other limits"):
             self.assertEqual(self.plugin_status(output)["limits"], {"attempts": 10, "seconds": 14400, "longer": False})
             self.assertTrue(self.plugin_change(output, action="limits", attempts=4, seconds=86400))
@@ -379,6 +405,7 @@ class Install(unittest.TestCase):
         with self.subTest("removing the plugin"):
             self.host("./setup.sh --changes yes && ./setup.sh --no-plugin; true")
             self.assertNotIn("helper", self.check())
+            self.assertNotIn("list", self.host("docker compose exec -T crowdsec ls /settings"))
             self.assertEqual(self.host("docker compose --profile plugin ps -aq helper"), "")
         with self.subTest("removing it, then all in one go on a new install"):
             self.host("docker compose --profile '*' down -v")

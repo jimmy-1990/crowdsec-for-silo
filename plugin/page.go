@@ -27,6 +27,7 @@ type page struct {
 	Error      string // why it wasn't
 	Entered    change // so that nobody has to type it again after an error
 	Found      *visitor
+	Lookup     *lookup
 	Token      string
 	Nonce      string // marks the page's own script as the only one that may run
 	overview

@@ -20,7 +20,7 @@ const editable = `{"reading":{"lines":1,"unread":0,"last":null},"bouncers":[%s],
 	{"address":"203.0.113.9","scenario":"Added in Silo","manual":true,"seconds":60},
 	{"address":"203.0.113.9","scenario":"local/silo-bf","manual":false,"seconds":3600}],
 	"never":[{"address":"203.0.113.7","from":""},{"address":"192.0.2.9","from":"silo-allowlist.yaml"}],
-	"never_problem":"","limits":{"attempts":10,"seconds":14400},"blocking":"off","changes":%t,"can_find":true}`
+	"never_problem":"","limits":{"attempts":10,"seconds":14400},"blocking":"off","changes":%t,"can_find":true,"lists":[]}`
 
 // changeable is a plugin with a helper that answers changes like this, and what it got.
 func changeable(t *testing.T, status int, answer string) (*server, *[]string) {
@@ -33,7 +33,7 @@ func changeable(t *testing.T, status int, answer string) (*server, *[]string) {
 		switch r.Method + " " + r.URL.Path {
 		case "GET /v1/status":
 			_, _ = fmt.Fprintf(w, editable, "", true)
-		case "POST /v1/change", "POST /v1/find":
+		case "POST /v1/change", "POST /v1/find", "POST /v1/lookup":
 			body, _ := io.ReadAll(r.Body)
 			*got = append(*got, string(body))
 			w.WriteHeader(status)
@@ -192,6 +192,92 @@ func TestFind(t *testing.T) {
 	if strings.Contains(old, button) {
 		t.Error("offers what the helper can't do")
 	}
+}
+
+func TestLookup(t *testing.T) {
+	const ban = `{"address":"203.0.113.9","scenario":"local/silo-bf","seconds":3600}`
+	for name, c := range map[string]struct {
+		status    int
+		answer    string
+		want, not []string
+	}{
+		"nothing": {200, `{"address":"203.0.113.9","bans":[],"lists":[]}`, []string{"Nothing here blocks 203.0.113.9."}, []string{"To let it in"}},
+		"private": {200, `{"address":"10.0.0.9","private":true}`, []string{"10.0.0.9 is a private address"}, []string{"To let it in"}},
+		"never": {200, `{"address":"203.0.113.9","never":"203.0.113.0/24","bans":[],"lists":["https://a.example/x"]}`,
+			[]string{"never banned, because 203.0.113.0/24 is on the never-ban list"}, []string{"a.example", "To let it in"}},
+		"blocked": {200, `{"address":"203.0.113.9","bans":[` + ban + `],"lists":["https://a.example/<x>"]}`,
+			[]string{"203.0.113.9 is banned for another 1 h 0 min: Password guessing.", "203.0.113.9 is on your blocklist <code>https://a.example/&lt;x&gt;</code>",
+				"To let it in", "Blocking is off, so for now it isn't blocked"}, nil},
+		"refused":  {422, "Look for a single address", []string{`role="alert">Look for a single address.`, `value="203.0.113.9"`}, []string{"Nothing here blocks"}},
+		"not JSON": {200, `<html>`, []string{"can&#39;t read the helper&#39;s answer"}, []string{"Nothing here blocks"}},
+	} {
+		s, got := changeable(t, c.status, c.answer)
+		token := tokenOn(t, string(get(t, s, "/status", "admin").GetBody()))
+		page := string(post(t, s, "1", "admin", url.Values{"token": {token}, "action": {"lookup"}, "address": {" 203.0.113.9 "}}).GetBody())
+		mustContain(t, page, c.want...)
+		for _, text := range c.not {
+			if strings.Contains(page, text) {
+				t.Errorf("%s: %q shouldn't be on the page", name, text)
+			}
+		}
+		if len(*got) != 1 || (*got)[0] != `{"address":"203.0.113.9"}` {
+			t.Errorf("%s: sent %q", name, *got)
+		}
+	}
+	s, got := changeable(t, 200, `{"address":"203.0.113.9"}`)
+	post(t, s, "1", "admin", url.Values{"action": {"lookup"}, "address": {"203.0.113.9"}})
+	if len(*got) != 0 {
+		t.Errorf("looked it up without a token: %q", *got)
+	}
+}
+
+func TestBlocklists(t *testing.T) {
+	show := func(blocking, blocked, lists string, changes bool) string {
+		body := strings.Replace(fmt.Sprintf(editable, "", changes), `"blocking":"off"`, `"blocking":"`+blocking+`","lists_blocked":`+blocked, 1)
+		return helperPage(t, 200, strings.Replace(body, `"lists":[]`, `"lists":[`+lists+`]`, 1))
+	}
+	const good = `{"url":"https://a.example/x?a=1&b=2","entries":20313,"skipped":4,"updated":"2026-01-02T03:04:05Z","problem":""}`
+	const add = `<input name="url" type="url"`
+	page := show("on", "true", good, true)
+	mustContain(t, page, "<td>https://a.example/x?a=1&amp;b=2</td>", "20313", "(4 left out)", add, " days ago</td>",
+		`<input type="hidden" name="url" value="https://a.example/x?a=1&amp;b=2">`, "and your own blocklists aren't listed", "Is this address blocked?")
+	for _, text := range []string{"in use yet", "don't block anyone", "download failed"} {
+		if strings.Contains(page, text) {
+			t.Errorf("%q shouldn't be on the page", text)
+		}
+	}
+	mustContain(t, show("on", "false", good, true), "isn't in use yet")
+	mustContain(t, show("off", "false", good, true), "these lists don't block anyone")
+	mustContain(t, show("on", "false", `{"url":"https://a.example/x","updated":null}`, true), "<td>Downloading</td>")
+	mustContain(t, show("on", "true", strings.Replace(good, `"problem":""`, `"problem":"HTTP status 404"`, 1), true),
+		"The last download failed: HTTP status 404. The old list is still used.")
+	page = show("on", "true", good, false)
+	mustContain(t, page, "20313")
+	if strings.Contains(page, "<form") {
+		t.Error("offers changes that are off")
+	}
+	if strings.Contains(show("on", "false", "", false), "Blocklists") {
+		t.Error("an empty section that nobody can use")
+	}
+	old := helperPage(t, 200, strings.Replace(fmt.Sprintf(editable, "", true), `,"lists":[]`, "", 1)) // v0.5.0's helper
+	mustContain(t, old, "To block everyone on a list of addresses, first run <code>./update.sh</code>")
+	if strings.Contains(old, add) || strings.Contains(old, "Is this address") {
+		t.Error("offers what the helper can't do")
+	}
+
+	for action, sent := range map[string]string{"list": `{"action":"list","url":"https://a.example/x"}`, "unlist": `{"action":"unlist","url":"https://a.example/x"}`} {
+		s, got := changeable(t, 204, "")
+		form := url.Values{"token": {tokenOn(t, string(get(t, s, "/status", "admin").GetBody()))}, "action": {action}, "url": {" https://a.example/x "}}
+		if resp := post(t, s, "1", "admin", form); resp.GetHeaders()["Location"] != "status?done="+action || done[action] == "" {
+			t.Errorf("%s: %v", action, resp)
+		}
+		if len(*got) != 1 || (*got)[0] != sent {
+			t.Errorf("%s: sent %q", action, *got)
+		}
+	}
+	s, _ := changeable(t, 422, "No list there")
+	form := url.Values{"token": {tokenOn(t, string(get(t, s, "/status", "admin").GetBody()))}, "action": {"list"}, "url": {"https://a.example/x"}}
+	mustContain(t, string(post(t, s, "1", "admin", form).GetBody()), "No list there.", ` value="https://a.example/x"></label>`)
 }
 
 // Another website can send a form, but doesn't know the token.

@@ -62,8 +62,10 @@ func fake(t *testing.T, lines *int) (*crowdsec, string) {
 		_, _ = fmt.Fprintf(w, metricsText, *lines)
 	}))
 	t.Cleanup(metrics.Close)
-	return &crowdsec{cscli: []string{filepath.Join(dir, "cscli")}, yq: filepath.Join(dir, "yq"),
-		allowFile: filepath.Join(dir, "file"), settings: dir, metricsURL: metrics.URL}, dir
+	c := &crowdsec{cscli: []string{filepath.Join(dir, "cscli")}, yq: filepath.Join(dir, "yq"),
+		allowFile: filepath.Join(dir, "file"), settings: dir, metricsURL: metrics.URL}
+	c.blocklists = newBlocklists(dir, http.DefaultClient, c.never)
+	return c, dir
 }
 
 func TestStatus(t *testing.T) {
@@ -152,7 +154,7 @@ func TestProblems(t *testing.T) {
 
 func TestKey(t *testing.T) {
 	var problem error
-	handler := newHandler("right", false, func(context.Context) (*status, error) { return &status{}, problem }, nil, nil)
+	handler := newHandler("right", false, func(context.Context) (*status, error) { return &status{}, problem }, nil, nil, nil)
 	ask := func(method, path, authorization string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, path, nil)
 		req.Header.Set("Authorization", authorization)
