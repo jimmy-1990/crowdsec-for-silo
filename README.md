@@ -229,9 +229,10 @@ need this if your server has no public IPv6 address, or your router blocks incom
 - Only Silo's own sign-in (API v2) is covered. Jellyfin-compatible and
   Audiobookshelf sign-ins are not.
 - Silo Direct has not been tested.
-- The bouncer's image is built from the `bouncer` folder by this repository's GitHub Actions. To
-  use one that you built yourself, run `docker compose --profile enforce up -d --build` once
-  blocking is on, and again after each update.
+- The images of the bouncer and the plugin's helper are built from the `bouncer` and `helper`
+  folders by this repository's GitHub Actions. To use ones that you built yourself, run
+  `docker compose up -d --build` after `setup.sh` and after each update, with
+  `--profile enforce` before `up` if blocking is on.
 - The Docker socket proxy is read-only, but it lets CrowdSec read container
   details, including environment variables.
 - By default CrowdSec registers with its central service and may share the address,
@@ -277,13 +278,13 @@ the helper and a real CrowdSec container.
 ## Licenses
 
 This repository is MIT. It bundles no third-party code. The released plugin files contain
-other open source software, listed in `THIRD_PARTY_LICENSES.txt` next to them. So does the
-bouncer image that this repository publishes: it contains CrowdSec's firewall bouncer, which
-is MIT, and Alpine Linux with nftables. [Its list](bouncer/THIRD_PARTY_LICENSES.txt) is also in
-the image. The other images are downloaded from their publishers when you install: CrowdSec is
-MIT, docker-socket-proxy is Apache-2.0. The plugin's helper is built on your machine, with Go's
-official image. The community blocklist belongs to CrowdSec and comes under their terms; this
-repository does not redistribute it.
+other open source software, listed in `THIRD_PARTY_LICENSES.txt` next to them. So do the two
+images that this repository publishes, which are based on Alpine Linux. The bouncer's has
+CrowdSec's firewall bouncer and nftables ([list](bouncer/THIRD_PARTY_LICENSES.txt)), and the
+helper's has CrowdSec's `cscli` and yq ([list](helper/THIRD_PARTY_LICENSES.txt)). The lists are
+also in the images. The other images are downloaded from their publishers when you install:
+CrowdSec is MIT, docker-socket-proxy is Apache-2.0. The community blocklist belongs to CrowdSec
+and comes under their terms; this repository does not redistribute it.
 
 CrowdSec and Silo are trademarks of their respective owners.
 

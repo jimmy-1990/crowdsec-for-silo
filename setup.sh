@@ -247,7 +247,7 @@ blocking_is_on() { bouncer_runs && ! switched_off; }
 
 start_crowdsec() {
   echo "Starting CrowdSec. The first time, it has to be downloaded."
-  docker compose up -d --build ||
+  docker compose up -d ||
     die "Couldn't start CrowdSec, see above. If a port is taken, change LAPI_PORT or HELPER_PORT in
 .env. Then run ./setup.sh again."
   # The bouncer uses the same address as the API, so if it's on, it has to follow a change.

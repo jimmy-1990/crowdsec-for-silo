@@ -1,24 +1,26 @@
 version: 2
 updates:
-  # CrowdSec and the socket proxy. A new CrowdSec also has to go in the helper's build args,
-  # in the same file. A test fails until it does.
+  # CrowdSec and the socket proxy. For a new CrowdSec, run .github/images.sh update on the
+  # pull request. A test fails until then.
   - package-ecosystem: docker-compose
     directory: /
     schedule:
       interval: weekly
     ignore:
-      - dependency-name: "*crowdsec-for-silo-bouncer" # .github/bouncer.sh sets its tag
-  # Alpine base image. A test fails until someone runs .github/bouncer.sh update on the pull
+      - dependency-name: "*crowdsec-for-silo-*" # .github/images.sh sets their tags
+  # Alpine base image. A test fails until someone runs .github/images.sh update on the pull
   # request. New versions of the bouncer itself: see workflows/bouncer-version.yml.
   - package-ecosystem: docker
     directory: /bouncer
     schedule:
       interval: weekly
-  # Go, to build the helper
+  # Alpine and Go, for the helper. The same goes for these.
   - package-ecosystem: docker
     directory: /helper
     schedule:
       interval: weekly
+    ignore:
+      - dependency-name: "crowdsecurity/crowdsec" # follows docker-compose.yml
   - package-ecosystem: gomod
     directory: /plugin
     schedule:

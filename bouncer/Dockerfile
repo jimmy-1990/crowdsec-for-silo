@@ -1,4 +1,4 @@
-# After changing this or a file that it copies, run .github/bouncer.sh update
+# After changing this or a file that it copies, run .github/images.sh update
 FROM alpine:3.25
 LABEL org.opencontainers.image.source=https://github.com/jimmy-1990/crowdsec-for-silo
 LABEL org.opencontainers.image.description="CrowdSec's firewall bouncer, set up for crowdsec-for-silo. Unofficial."

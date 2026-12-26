@@ -135,7 +135,7 @@ func TestAgainstCrowdSec(t *testing.T) {
 	if err := os.WriteFile(allowlist, []byte(inFile), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	image := docker(t, "build", "-q", "--build-arg", "CROWDSEC="+crowdsecImage(t), "../helper")
+	image := docker(t, "build", "-q", "../helper")
 	helper := docker(t, "run", "-d", "--volumes-from", id, "--network", network, "-p", "127.0.0.1::8080", "--init",
 		"--read-only", "--tmpfs", "/tmp", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
 		"-v", parsers+":/parsers:ro", "-e", "PLUGIN_KEY="+helperKey, "-e", "PLUGIN_CHANGES=yes", image)

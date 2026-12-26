@@ -32,4 +32,4 @@ jobs:
           if printf '%s\n' "$known" | grep -qxF "$title"; then exit 0; fi
           gh issue create --title "$title" --label dependencies --body "This uses $ours. What changed: https://github.com/$UPSTREAM/releases
 
-          To update: \`.github/bouncer.sh update $newest\`, then run the tests."
+          To update: \`.github/images.sh update $newest\`, then run the tests."
