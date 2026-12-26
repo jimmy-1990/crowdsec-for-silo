@@ -1,0 +1,33 @@
+name: images
+
+# Publishes the images that docker-compose.yml asks for, unless they're there already.
+# On main instead of with a release, because update.sh gets main. Until they're published,
+# Docker Compose builds the same thing on the user's machine.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: images
+
+jobs:
+  bouncer:
+    uses: ./.github/workflows/image.yml
+    permissions:
+      contents: read
+      packages: write
+    with:
+      image: bouncer
+      try: crowdsec-firewall-bouncer -V && nft -f /etc/ipv6.nft
+  helper:
+    uses: ./.github/workflows/image.yml
+    permissions:
+      contents: read
+      packages: write
+    with:
+      image: helper
+      # The helper itself stops right away without a key.
+      try: cscli version && yq --version && helper 2>&1 | grep "PLUGIN_KEY is empty"

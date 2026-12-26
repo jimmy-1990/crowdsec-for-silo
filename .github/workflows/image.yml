@@ -1,20 +1,23 @@
-name: bouncer image
+name: image
 
-# Publishes the bouncer image that docker-compose.yml asks for, unless it's there already.
-# On main instead of with a release, because update.sh gets main. Until it's published,
-# Docker Compose builds the same thing on the user's machine.
+# Publishes one image, unless it's there already. See images.yml.
 on:
-  push:
-    branches: [main]
-  workflow_dispatch:
+  workflow_call:
+    inputs:
+      image:
+        description: the folder it's built from
+        type: string
+        required: true
+      try:
+        description: a command in the image that shows whether its programs start
+        type: string
+        required: true
 
 permissions:
   contents: read
 
-concurrency: bouncer-image
-
 env:
-  IMAGE: ghcr.io/jimmy-1990/crowdsec-for-silo-bouncer
+  IMAGE: ghcr.io/jimmy-1990/crowdsec-for-silo-${{ inputs.image }}
   BUILDX_NO_DEFAULT_ATTESTATIONS: 1
 
 jobs:
@@ -34,7 +37,7 @@ jobs:
           TOKEN: ${{ github.token }}
       - id: look
         run: |
-          tag=$(.github/bouncer.sh tag)
+          tag=$(.github/images.sh tag ${{ inputs.image }})
           grep -q "image: $IMAGE:$tag\$" docker-compose.yml
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           docker manifest inspect "$IMAGE:$tag" || echo "missing=yes" >> "$GITHUB_OUTPUT"
@@ -56,8 +59,10 @@ jobs:
       TAG: ${{ needs.look.outputs.tag }}-${{ matrix.arch }}
     steps:
       - uses: actions/checkout@v7
-      - run: docker build --pull -t "$IMAGE:$TAG" bouncer
-      - run: docker run --rm --cap-add NET_ADMIN --entrypoint sh "$IMAGE:$TAG" -c "crowdsec-firewall-bouncer -V && nft -f /etc/ipv6.nft"
+      - run: docker build --pull -t "$IMAGE:$TAG" ${{ inputs.image }}
+      - run: docker run --rm --cap-add NET_ADMIN --entrypoint sh "$IMAGE:$TAG" -c "$TRY"
+        env:
+          TRY: ${{ inputs.try }}
       - run: echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
         env:
           TOKEN: ${{ github.token }}

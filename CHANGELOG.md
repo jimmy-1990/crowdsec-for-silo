@@ -2,9 +2,9 @@
 
 ## Unreleased
 
-- **Turning on blocking is quicker**: the part that does the blocking is now downloaded
-  ready-made, for amd64 and arm64, instead of built on your machine. If the download fails, it's
-  still built there.
+- **Nothing is built on your machine anymore**: the part that does the blocking and the plugin's
+  helper are now downloaded ready-made, for amd64 and arm64. If that fails, they're still built
+  on your machine.
 
 To get it, run `./update.sh`. On a proxy, copy the `bouncer` folder there again, keep its
 `.env`, and run `docker compose up -d`.

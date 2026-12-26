@@ -127,7 +127,7 @@ class Setup(unittest.TestCase):
         self.assertEqual(self.setting("LAPI_ADDRESS"), "127.0.0.1")
         self.assertEqual(self.env.stat().st_mode & 0o777, 0o600)
         self.assertIn("cidr: []", self.allowlist.read_text())
-        self.assertIn("compose up -d --build\n", self.calls())
+        self.assertIn("compose up -d\n", self.calls())
         self.assertNotIn("enforce up", self.calls())
         self.assertEqual(self.setting("COMPOSE_PROFILES"), "")
 
@@ -376,13 +376,19 @@ class Setup(unittest.TestCase):
                 self.assertEqual(self.run_setup("--container", name), 1, self.output)
                 self.assertNothingWritten()
 
-    def test_bouncer_image(self):
-        """A changed bouncer needs a new tag, or people would keep running the old image."""
-        tag = subprocess.run([ROOT / ".github/bouncer.sh", "tag"], check=True,
-                             capture_output=True, text=True).stdout.strip()
-        for name in ("docker-compose.yml", "bouncer/docker-compose.yml"):
-            self.assertIn(f"image: ghcr.io/jimmy-1990/crowdsec-for-silo-bouncer:{tag}\n",
-                          (ROOT / name).read_text(), f"{name}: run .github/bouncer.sh update")
+    def test_images(self):
+        """Changed files need a new tag, or people would keep running the old image."""
+        for image, files in (("bouncer", ("docker-compose.yml", "bouncer/docker-compose.yml")),
+                             ("helper", ("docker-compose.yml",))):
+            tag = subprocess.run([ROOT / ".github/images.sh", "tag", image], check=True,
+                                 capture_output=True, text=True).stdout.strip()
+            for name in files:
+                self.assertIn(f"image: ghcr.io/jimmy-1990/crowdsec-for-silo-{image}:{tag}\n",
+                              (ROOT / name).read_text(), f"{name}: run .github/images.sh update")
+        # A different cscli could change the database in a way that CrowdSec doesn't know.
+        crowdsec = re.search(r"^ARG CROWDSEC=(.+)$", (ROOT / "helper/Dockerfile").read_text(), re.M)[1]
+        self.assertIn(f"image: {crowdsec}\n", (ROOT / "docker-compose.yml").read_text(),
+                      "run .github/images.sh update")
 
     def update(self, *args):
         env = {**os.environ, "PATH": f"{self.dir}/bin:{os.environ['PATH']}"}

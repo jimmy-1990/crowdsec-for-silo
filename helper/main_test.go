@@ -9,7 +9,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -178,17 +177,5 @@ func TestKey(t *testing.T) {
 	problem = errors.New("cscli said something private")
 	if w := ask("GET", "/v1/status", "Bearer right"); w.Code != http.StatusBadGateway || strings.Contains(w.Body.String(), "private") {
 		t.Errorf("problem: %d %s", w.Code, w.Body)
-	}
-}
-
-// A different cscli could change the database in a way that CrowdSec doesn't know.
-func TestSameCrowdSec(t *testing.T) {
-	compose, err := os.ReadFile("../docker-compose.yml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	found := regexp.MustCompile(`(?:image|CROWDSEC): (crowdsecurity/crowdsec:\S+)`).FindAllSubmatch(compose, -1)
-	if len(found) != 2 || string(found[0][1]) != string(found[1][1]) {
-		t.Errorf("docker-compose.yml has to use the same CrowdSec for crowdsec and helper: %q", found)
 	}
 }
