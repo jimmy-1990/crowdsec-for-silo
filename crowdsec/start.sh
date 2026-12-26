@@ -2,11 +2,14 @@
 # Starts CrowdSec with the limits from the Silo plugin's page, and applies new ones while it
 # runs. The page's helper writes them to /settings/limits. Without that file, the rules and
 # CrowdSec's 4 hours apply as they are.
+# Also looks up the address of whoever has the page open, because Silo doesn't tell plugins.
 set -u
 limits=/settings/limits
 rules=/etc/crowdsec/scenarios
 profiles=/etc/crowdsec/profiles.yaml.local
 config=/etc/crowdsec/config.yaml.local
+wanted=/settings/wanted
+found=/settings/found
 marker="# Written by crowdsec-for-silo"
 
 limit() { sed -n "s/^$1=\([0-9]\{1,10\}\)$/\1/p" /tmp/limits; }
@@ -93,10 +96,32 @@ report() {
   mv /settings/applied.new /settings/applied
 }
 
+# Finds the address that Silo logged for one request of the page. The helper can't do that,
+# because it has no access to Docker. Silo makes up the request's ID, so nobody else can have
+# a line with the same one.
+find_visitor() {
+  id=$(cat "$wanted")
+  rm -f "$wanted"
+  case "$id" in '' | *[!A-Za-z0-9_-]*) return ;; esac
+  from=$(($(date +%s) - 60)) address=
+  for _ in 1 2 3; do # Silo writes the line after it has answered
+    # Docker puts 8 bytes before each line, which can make grep skip it, so tr removes them.
+    # The first client_ip is Silo's own. What comes after it can be from the visitor.
+    address=$(wget -q -T 2 -O - "http://socket-proxy:2375/containers/$SILO_CONTAINER/logs?stdout=1&stderr=1&since=$from" 2>/dev/null |
+      tr -cd '\n -~' | grep -F 'apiv2 request"' | grep -F -e " request_id=$id " -e "\"request_id\":\"$id\"" | head -n 1 |
+      grep -oE 'client_ip(=|":")[0-9A-Fa-f.:]+' | head -n 1 | sed 's/^client_ip[=":]*//')
+    [ -z "$address" ] || break
+    sleep 1
+  done
+  echo "$id $address" > "$found.new"
+  mv "$found.new" "$found"
+}
+
 apply
 report
 # CrowdSec reads its settings again on this signal. While it starts, the signal would end it.
 while sleep 1; do
+  [ ! -e "$wanted" ] || find_visitor
   [ -e "$limits" ] || continue
   cmp -s "$limits" /tmp/limits && continue
   wget -q -T 5 -O /dev/null http://127.0.0.1:8080/health 2>/dev/null || continue

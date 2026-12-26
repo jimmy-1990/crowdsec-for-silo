@@ -91,7 +91,7 @@ You're done. The page is in the admin menu, under **Plugin apps**, and called **
 If you allowed changes, you can do these on the page:
 
 - Unban someone, or ban an address.
-- Choose addresses that are never banned.
+- Choose addresses that are never banned. **Find my address** looks up your own, so you don't have to.
 - Set how many wrong passwords lead to a ban, and how long it lasts. Whoever comes back can be
   banned for longer each time.
 - Turn blocking on and off.

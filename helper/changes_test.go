@@ -152,7 +152,7 @@ func TestChangeRequests(t *testing.T) {
 		h := newHandler("right", changes, nil, func(_ context.Context, c change) error {
 			got = append(got, c)
 			return answer
-		})
+		}, nil)
 		req := httptest.NewRequest("POST", "/v1/change", strings.NewReader(body))
 		req.Header.Set("Authorization", "Bearer "+key)
 		w := httptest.NewRecorder()

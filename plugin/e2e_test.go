@@ -33,6 +33,15 @@ func crowdsecImage(t *testing.T) string {
 	return string(image[1])
 }
 
+// siloLog is how Docker returns Silo's log: 8 bytes before each line. The last bytes are the
+// length, so they can be anything, even a line break.
+const siloLog = "\x01\x00\x00\x00\x00\x00\x00\xf3" + `time=2026-01-02T03:04:05.000Z level=WARN msg="something else" request_id=aaaaaaaaaaaaaaaaaaaaaaa1 client_ip=198.51.100.1` + "\n" +
+	"\x01\x00\x00\x00\x00\x00\x01\x0a" + `time=2026-01-02T03:04:05.000Z level=INFO msg="apiv2 request" component=apiv2 request_id=aaaaaaaaaaaaaaaaaaaaaaa1 api_major=2 operation_id=none method=GET path_pattern="" status=200 status_class=2xx error_code=none auth_class=anonymous duration_ms=292 body_bytes=1758 client_ip=203.0.113.60 client_name="x client_ip=198.51.100.2"` + "\n" +
+	"\x01\x00\x00\x00\x00\x00\x00\x0a" + `time=2026-01-02T03:04:05.000Z level=INFO msg="apiv2 request" component=apiv2 request_id=aaaaaaaaaaaaaaaaaaaaaaa2 api_major=2 operation_id=none method=GET path_pattern="" status=200 client_ip=2001:db8:60::7` + "\n" +
+	"\x01\x00\x00\x00\x00\x00\x00\xff" + `{"time":"2026-01-02T03:04:05Z","level":"INFO","msg":"apiv2 request","request_id":"aaaaaaaaaaaaaaaaaaaaaaa3","client_ip":"192.168.1.20","client_name":"x"}` + "\n" +
+	`time=2026-01-02T03:04:05.000Z level=INFO msg="apiv2 request" component=apiv2 request_id=aaaaaaaaaaaaaaaaaaaaaaa4 client_ip=203.0.113.61` + "\r\n" +
+	`time=2026-01-02T03:04:05.000Z level=INFO msg="apiv2 request" component=apiv2 request_id=bbbbbbbbbbbbbbbbbbbbbbbb client_ip=203.0.113.62 client_name="request_id=aaaaaaaaaaaaaaaaaaaaaaa"` + "\n"
+
 func docker(t *testing.T, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("docker", args...)
@@ -53,7 +62,22 @@ func TestAgainstCrowdSec(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	id := docker(t, "run", "-d", "-v", "/etc/crowdsec", "-v", "/var/lib/crowdsec/data", "-v", "/settings",
+	// Answers like Docker does when CrowdSec's container asks for Silo's log.
+	logs := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(logs, "containers/silo"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(logs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(logs, "containers/silo/logs")
+	if err := os.WriteFile(log, []byte(siloLog), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	proxy := docker(t, "run", "-d", "--init", "-v", logs+":/www:ro", "--network", network, "--network-alias", "socket-proxy",
+		"busybox:1", "httpd", "-f", "-p", "2375", "-h", "/www")
+	t.Cleanup(func() { docker(t, "rm", "-f", proxy) })
+	id := docker(t, "run", "-d", "-e", "SILO_CONTAINER=silo", "-v", "/etc/crowdsec", "-v", "/var/lib/crowdsec/data", "-v", "/settings",
 		"-v", here+"/crowdsec/start.sh:/silo/start.sh:ro", "-v", here+"/crowdsec/scenarios:/silo/scenarios:ro", "--entrypoint", "sh", "-p", "127.0.0.1::8080",
 		"--network", network, "--network-alias", "crowdsec", "-e", "DISABLE_ONLINE_API=true",
 		"-e", "BOUNCER_KEY_plugin="+testKey, crowdsecImage(t), "/silo/start.sh")
@@ -203,6 +227,18 @@ func TestAgainstCrowdSec(t *testing.T) {
 	if all := docker(t, "exec", id, "cscli", "alerts", "list", "--ip", "203.0.113.40"); !strings.Contains(all, "Unbanned in Silo") {
 		t.Errorf("CrowdSec doesn't know that someone was unbanned:\n%s", all)
 	}
+	find := func(request string) string {
+		form := url.Values{"token": {tokenOn(t, show())}, "action": {"find"}, "request": {request}}
+		return string(ask("POST", "/change", form.Encode()).GetBody())
+	}
+	mustContain(t, find("aaaaaaaaaaaaaaaaaaaaaaa1"), "sees you at 203.0.113.60.", "<button>Never ban 203.0.113.60<")
+	mustContain(t, change("allow", "203.0.113.60"), "Remove 203.0.113.60")
+	mustContain(t, find("aaaaaaaaaaaaaaaaaaaaaaa1"), "sees you at 203.0.113.60. That's already never banned.")
+	mustContain(t, find("aaaaaaaaaaaaaaaaaaaaaaa2"), "sees you at 2001:db8:60::/64.")
+	mustContain(t, find("aaaaaaaaaaaaaaaaaaaaaaa3"), "sees you at 192.168.1.20. That's a private address")
+	mustContain(t, find("aaaaaaaaaaaaaaaaaaaaaaa4"), "sees you at 203.0.113.61.")
+	mustContain(t, find("aaaaaaaaaaaaaaaaaaaaaaa5"), "Silo&#39;s log doesn&#39;t say")
+	mustContain(t, find(""), "can&#39;t be looked up")
 	mustContain(t, change("block", ""), "isn&#39;t running, so nothing was changed")
 	if err := os.Chmod(allowlist, 0o600); err != nil {
 		t.Fatal(err)

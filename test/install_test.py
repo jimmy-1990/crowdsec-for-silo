@@ -239,6 +239,13 @@ class Install(unittest.TestCase):
             f"docker exec silo-stack-silo-1 wget -q -O - --header 'Authorization: Bearer {key}'"
             f" --post-data '{json.dumps(change)}' '{url}/v1/change' && echo made || echo refused")
 
+    def plugin_find(self, output, request):
+        """Asks the helper who sent this request to Silo, as the plugin does."""
+        url, key = re.search(r"^  (http://\S+)#(\S+?)\r?$", output, re.M).groups()
+        return self.host(
+            f"docker exec silo-stack-silo-1 wget -q -O - --header 'Authorization: Bearer {key}'"
+            f" --post-data '{json.dumps({'request': request})}' '{url}/v1/find' || echo refused").strip()
+
     def test_blocks_guessing(self):
         self.assertIn("The wrong password came from 198.18.79.9.", self.setup_output)
         self.assertIn("OK    CrowdSec understands Silo's sign-in lines", self.setup_output)
@@ -310,6 +317,16 @@ class Install(unittest.TestCase):
             self.wait(lambda: self.reaches("198.18.79.30"))
             time.sleep(15)  # the bouncer asks for bans every 10 seconds
             self.assertTrue(self.reaches("198.18.79.33"))
+        with self.subTest("finds the address of whoever has the page open"):
+            asked = [("text", "198.18.79.37", "0123456789abcdef01234567"),
+                     ("json", "2001:db8:79:7::a", "0123456789abcdef01234568"),
+                     ("text", "198.18.79.33", "0123456789abcdef01234569")]
+            log = "".join(sign_in_line(ip=ip, rid=rid, fmt=fmt, op="none", status=200) + "\n" for fmt, ip, rid in asked)
+            self.host("docker exec -i silo-stack-silo-1 sh -c 'cat > /proc/1/fd/1'", input=log)
+            found = [json.loads(self.plugin_find(output, rid)) for _, _, rid in asked]
+            self.assertEqual([(v["address"], v["listed"]) for v in found],
+                             [("198.18.79.37", ""), ("2001:db8:79:7::/64", ""), ("198.18.79.33", "198.18.79.33")])
+            self.assertEqual(self.plugin_find(output, "0123456789abcdef0123456a"), "refused")
         with self.subTest("other limits"):
             self.assertEqual(self.plugin_status(output)["limits"], {"attempts": 10, "seconds": 14400, "longer": False})
             self.assertTrue(self.plugin_change(output, action="limits", attempts=4, seconds=86400))

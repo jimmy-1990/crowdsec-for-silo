@@ -49,6 +49,7 @@ type overview struct {
 	Limits       *limits
 	Blocking     string // on, off, or empty if this page can't switch it
 	OldHelper    bool   // it's from v0.2.0, which can't make changes
+	CanFind      bool   // missing if the helper is from v0.4.0 or older
 }
 
 // limits is what leads to a ban, and how long it lasts.
@@ -111,6 +112,7 @@ type helperStatus struct {
 	Limits       *limits   `json:"limits"`
 	Blocking     string    `json:"blocking"`
 	Changes      bool      `json:"changes"`
+	CanFind      bool      `json:"can_find"`
 }
 
 // askHelper returns the HTTP status and the answer.
@@ -146,7 +148,7 @@ func (s settings) overview(ctx context.Context) (overview, error) {
 	o := overview{
 		Checks: append([]check{h.reading()}, h.blocking()...),
 		Never:  h.Never, NeverProblem: h.NeverProblem, CanChange: h.Changes, OldHelper: h.Never == nil,
-		Limits: h.Limits, Blocking: h.Blocking,
+		Limits: h.Limits, Blocking: h.Blocking, CanFind: h.CanFind,
 	}
 	for _, b := range h.Bouncers {
 		o.Blocks = o.Blocks || b.Connected
