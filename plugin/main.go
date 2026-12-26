@@ -1,5 +1,5 @@
-// This plugin adds an admin page to Silo that shows what CrowdSec
-// detects and whether it works. It only reads.
+// This plugin adds an admin page to Silo that shows what CrowdSec detects and whether it
+// works. If that's turned on in setup.sh, the page can also change who is banned.
 package main
 
 import (
@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	pluginv1 "github.com/Silo-Server/silo-plugin-sdk/pkg/pluginproto/silo/plugin/v1"
 	"github.com/Silo-Server/silo-plugin-sdk/pkg/pluginsdk/httproute"
@@ -46,13 +47,21 @@ func (s *server) configure(_ context.Context, entries []*pluginv1.ConfigEntry) e
 
 func (s *server) Handle(ctx context.Context, req *pluginv1.HandleHTTPRequest) (*pluginv1.HandleHTTPResponse, error) {
 	// Silo already limits this page to admins. This is in case that ever breaks.
-	if viewer, ok := httproute.ViewerOf(req); !ok || !viewer.Admin {
+	viewer, ok := httproute.ViewerOf(req)
+	if !ok || !viewer.Admin {
 		return respond(http.StatusForbidden, "text/plain; charset=utf-8", []byte("Admins only.\n")), nil
 	}
-	if req.GetMethod() != http.MethodGet || req.GetPath() != "/status" {
-		return respond(http.StatusNotFound, "text/plain; charset=utf-8", []byte("Not found.\n")), nil
+	switch req.GetMethod() + " " + req.GetPath() {
+	case "GET /status":
+		return s.show(ctx, viewer.UserID, page{Done: done[req.GetQuery().GetFields()["done"].GetStringValue()]})
+	case "POST /change":
+		return s.change(ctx, viewer.UserID, req)
 	}
-	var p page
+	return respond(http.StatusNotFound, "text/plain; charset=utf-8", []byte("Not found.\n")), nil
+}
+
+// show fills in the rest of the page.
+func (s *server) show(ctx context.Context, user int, p page) (*pluginv1.HandleHTTPResponse, error) {
 	if code := s.code.Load(); code != nil && *code != "" {
 		p.Configured = true
 		o, err := look(ctx, *code)
@@ -60,6 +69,13 @@ func (s *server) Handle(ctx context.Context, req *pluginv1.HandleHTTPRequest) (*
 			p.Problem = err.Error()
 		}
 		p.overview = o
+		if o.CanChange {
+			from, err := parseCode(*code)
+			if err != nil {
+				return nil, err
+			}
+			p.Token = from.token(user, time.Now())
+		}
 	}
 	body, err := p.render()
 	if err != nil {

@@ -39,6 +39,8 @@ right container, that it understands Silo's sign-in lines, that Silo sees
 [visitors' real addresses](#real-addresses), and that the bouncer, which does the blocking,
 is connected if blocking is on.
 
+You can also do the next two inside Silo, with [the plugin](#see-it-inside-silo).
+
 Never ban another address: add it to `crowdsec/parsers/silo-allowlist.yaml`, then run
 `docker compose restart crowdsec`. For IPv6, add the whole `/64` under `cidr`.
 
@@ -118,7 +120,12 @@ their addresses either, so this can't block them.
 
 An optional Silo plugin adds an admin page. It shows whether CrowdSec is reading Silo's log,
 whether blocking is on, here and at a reverse proxy, what was detected recently, and who is
-banned, why, and for how long. It only reads.
+banned, why, and for how long.
+
+If you allow changes, you can also unban someone there, ban an address, and choose addresses
+that are never banned. That works right away, without a restart. Everyone who is an admin in
+Silo can then do that. `setup.sh` asks about it. To change it later, run
+`./setup.sh --changes yes` or `./setup.sh --changes no`. The connection code stays the same.
 
 Say yes to the plugin in `setup.sh`, and it prints a connection code. If you said no before,
 lose the code, or change `HELPER_ADDRESS` or `HELPER_PORT` in `.env`, run
@@ -141,10 +148,13 @@ The page is in the admin menu, under "Plugin apps".
 
 - It lists the bans from the rules here and the ones you added by hand, not the community
   blocklist, which holds thousands of addresses.
+- Addresses from `silo-allowlist.yaml` are listed too, but only that file can change them.
+- It refuses to ban private addresses, ranges, and addresses that are never banned. On a
+  machine where blocking is off, a ban from the page blocks nobody.
 - `check.sh` checks more, such as whether Silo sees visitors' real addresses.
 - The plugin asks a small helper container, which `setup.sh` starts next to CrowdSec. Silo's
   container can reach it, other machines can't. The helper can't use Docker or change the
-  firewall, and it only answers this one question.
+  firewall. It answers what the page shows, and makes the changes above if you allow them.
 - The connection code contains the key for that. It's also in `.env`.
 - Like any Silo plugin, it runs with the same access as Silo itself.
 
@@ -156,7 +166,8 @@ Did you set up the plugin with v0.1.0? It keeps showing the bans. For the rest, 
 `./update.sh`, then `./setup.sh --plugin`, and paste the new code into the plugin's settings.
 
 To remove it, uninstall it in Silo, then run `docker compose rm -sf helper` and empty
-`COMPOSE_PROFILES` and `PLUGIN_KEY` in `.env`.
+`COMPOSE_PROFILES`, `PLUGIN_KEY` and `PLUGIN_CHANGES` in `.env`. Addresses that you added on
+the page stay on CrowdSec's allowlist: `docker compose exec crowdsec cscli allowlists list`
 
 ## What gets banned
 

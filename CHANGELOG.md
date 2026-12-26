@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.3.0
+
+- **Change who is banned in the Silo plugin**: unban someone, ban an address for a while, and
+  choose addresses that are never banned. No restart needed.
+
+This is off until you allow it. If you already use the plugin, run `./update.sh`, then
+`./setup.sh --changes yes`. The connection code stays the same, so there's nothing to do in
+Silo. Everyone who is an admin in Silo can then make changes.
+
 ## v0.2.0
 
 - **The Silo plugin shows whether everything works**, not only the bans: whether CrowdSec is

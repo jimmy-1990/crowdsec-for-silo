@@ -81,7 +81,7 @@ func TestShowsBans(t *testing.T) {
 		"<td>203.0.113.10</td><td>Password guessing</td><td>3 h 58 min</td>",
 		"<td>2001:db8::/64</td><td>Slow password guessing</td><td>59 min</td>",
 		"&lt;script&gt;", "added by hand", "6 days", "setup.sh --plugin")
-	if strings.Contains(page, "<script") || strings.Contains(page, "203.0.113.99") {
+	if strings.Contains(page, "<script>") || strings.Contains(page, "203.0.113.99") {
 		t.Error("the page has a script or an expired ban")
 	}
 	if strings.Index(page, "203.0.113.10<") > strings.Index(page, "2001:db8::/64") {

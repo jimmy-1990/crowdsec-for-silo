@@ -42,7 +42,7 @@ cs_node_hits_total{acquis_type="silo",name="local/silo-unread",stage="s01-parse"
 cs_node_hits_total{acquis_type="silo",name="local/silo-missed",stage="s02-enrich"} 2e+00
 `
 
-// fake is a CrowdSec with a stand-in for cscli that prints files.
+// fake is a CrowdSec with a stand-in for cscli that prints files, and writes down changes.
 func fake(t *testing.T, lines *int) (*crowdsec, string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -55,12 +55,16 @@ func fake(t *testing.T, lines *int) (*crowdsec, string) {
 	write("bouncers", fmt.Sprintf(bouncersJSON, now, now))
 	write("alerts", alertsJSON)
 	write("decisions", alertsJSON)
-	write("cscli", "#!/bin/sh\ncat \""+dir+"/$1\"\n")
+	write("allowlists", `[]`)
+	write("file", `["192.0.2.1"]`)
+	write("cscli", "#!/bin/sh\ncd \""+dir+"\"\n"+`case "$2" in list) cat "$1" ;; *) echo "$*" >> changes; [ ! -e broken ] ;; esac`+"\n")
+	write("yq", "#!/bin/sh\nfor last; do :; done\ncat \"$last\"\n")
 	metrics := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = fmt.Fprintf(w, metricsText, *lines)
 	}))
 	t.Cleanup(metrics.Close)
-	return &crowdsec{cscli: []string{filepath.Join(dir, "cscli")}, metricsURL: metrics.URL}, dir
+	return &crowdsec{cscli: []string{filepath.Join(dir, "cscli")}, yq: filepath.Join(dir, "yq"),
+		allowFile: filepath.Join(dir, "file"), metricsURL: metrics.URL}, dir
 }
 
 func TestStatus(t *testing.T) {
@@ -128,6 +132,7 @@ func TestProblems(t *testing.T) {
 		"no bouncers":  remove("bouncers"),
 		"no alerts":    remove("alerts"),
 		"no decisions": remove("decisions"),
+		"no lists":     remove("allowlists"),
 		"not JSON": func(t *testing.T, _ *crowdsec, dir string) {
 			if err := os.WriteFile(filepath.Join(dir, "decisions"), []byte("<html>"), 0o600); err != nil {
 				t.Fatal(err)
@@ -147,7 +152,7 @@ func TestProblems(t *testing.T) {
 
 func TestKey(t *testing.T) {
 	var problem error
-	handler := newHandler("right", func(context.Context) (*status, error) { return &status{}, problem })
+	handler := newHandler("right", false, func(context.Context) (*status, error) { return &status{}, problem }, nil)
 	ask := func(method, path, authorization string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, path, nil)
 		req.Header.Set("Authorization", authorization)

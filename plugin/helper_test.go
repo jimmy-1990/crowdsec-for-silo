@@ -54,7 +54,7 @@ func TestShowsEverything(t *testing.T) {
 		`good">Blocking is on, at this machine&#39;s firewall. That can&#39;t stop visitors who come through a proxy`,
 		"Banned now: 2", "<td>203.0.113.50</td><td>Password guessing</td><td>3 h 55 min</td>", "added by hand",
 		"<td>2 h 0 min ago</td><td>203.0.113.50</td><td>Password guessing</td><td>10</td>", "&lt;script&gt;")
-	if strings.Contains(page, "<script") || strings.Contains(page, "setup.sh --plugin") {
+	if strings.Contains(page, "<script>") || strings.Contains(page, "setup.sh --plugin") {
 		t.Error("the page has a script, or asks for a new code")
 	}
 	if strings.Index(page, "<td>203.0.113.50") > strings.Index(page, "<td>203.0.113.9<") {

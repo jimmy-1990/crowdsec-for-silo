@@ -1,0 +1,199 @@
+package main
+
+import (
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	pluginv1 "github.com/Silo-Server/silo-plugin-sdk/pkg/pluginproto/silo/plugin/v1"
+	"google.golang.org/protobuf/types/known/structpb"
+)
+
+const editable = `{"reading":{"lines":1,"unread":0,"last":null},"bouncers":[%s],
+	"alerts":[{"at":"2026-01-02T03:04:05Z","address":"203.0.113.9","scenario":"Added in Silo","events":1}],"bans":[
+	{"address":"203.0.113.9","scenario":"Added in Silo","manual":true,"seconds":60},
+	{"address":"203.0.113.9","scenario":"local/silo-bf","manual":false,"seconds":3600}],
+	"never":[{"address":"203.0.113.7","from":""},{"address":"192.0.2.9","from":"silo-allowlist.yaml"}],
+	"never_problem":"","changes":%t}`
+
+// changeable is a plugin with a helper that answers changes like this, and what it got.
+func changeable(t *testing.T, status int, answer string) (*server, *[]string) {
+	t.Helper()
+	got := &[]string{}
+	helper := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+helperKey {
+			t.Errorf("wrong key: %q", r.Header)
+		}
+		switch r.Method + " " + r.URL.Path {
+		case "GET /v1/status":
+			_, _ = fmt.Fprintf(w, editable, "", true)
+		case "POST /v1/change":
+			body, _ := io.ReadAll(r.Body)
+			*got = append(*got, string(body))
+			w.WriteHeader(status)
+			_, _ = io.WriteString(w, answer)
+		default:
+			t.Errorf("asked for %s %s", r.Method, r.URL)
+		}
+	}))
+	t.Cleanup(helper.Close)
+	s := &server{}
+	if err := s.configure(t.Context(), config(t, helper.URL+"#"+helperKey)); err != nil {
+		t.Fatal(err)
+	}
+	return s, got
+}
+
+func post(t *testing.T, s *server, user, role string, form url.Values) *pluginv1.HandleHTTPResponse {
+	t.Helper()
+	resp, err := s.Handle(t.Context(), &pluginv1.HandleHTTPRequest{
+		Method: "POST", Path: "/change", Body: []byte(form.Encode()),
+		Headers: map[string]string{"X-Silo-User-Id": user, "X-Silo-User-Role": role},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(resp.GetBody()), testKey) {
+		t.Error("the page contains the key")
+	}
+	return resp
+}
+
+func tokenOn(t *testing.T, page string) string {
+	t.Helper()
+	found := regexp.MustCompile(`name="token" value="([0-9a-f]{64})"`).FindStringSubmatch(page)
+	if found == nil {
+		t.Fatalf("no token on the page:\n%s", page)
+	}
+	return found[1]
+}
+
+func TestChange(t *testing.T) {
+	for _, c := range []struct{ action, address, seconds, sent string }{
+		{"ban", " 203.0.113.50 ", "86400", `{"action":"ban","address":"203.0.113.50","seconds":86400}`},
+		{"unban", "2001:db8::/64", "", `{"action":"unban","address":"2001:db8::/64"}`},
+		{"allow", "203.0.113.0/24", "", `{"action":"allow","address":"203.0.113.0/24"}`},
+		{"unallow", "203.0.113.7", "", `{"action":"unallow","address":"203.0.113.7"}`},
+	} {
+		s, got := changeable(t, 204, "")
+		token := tokenOn(t, string(get(t, s, "/status", "admin").GetBody()))
+		resp := post(t, s, "1", "admin", url.Values{"token": {token}, "action": {c.action}, "address": {c.address}, "seconds": {c.seconds}})
+		if resp.GetStatusCode() != http.StatusSeeOther || resp.GetHeaders()["Location"] != "status?done="+c.action {
+			t.Errorf("%s: %v", c.action, resp)
+		}
+		if len(*got) != 1 || (*got)[0] != c.sent {
+			t.Errorf("%s: sent %q", c.action, *got)
+		}
+		query, err := structpb.NewStruct(map[string]any{"done": c.action})
+		if err != nil {
+			t.Fatal(err)
+		}
+		after, err := s.Handle(t.Context(), &pluginv1.HandleHTTPRequest{Method: "GET", Path: "/status", Query: query,
+			Headers: map[string]string{"X-Silo-User-Id": "1", "X-Silo-User-Role": "admin"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		mustContain(t, string(after.GetBody()), `status good" role="status">`+done[c.action])
+	}
+}
+
+// Another website can send a form, but doesn't know the token.
+func TestForgedChange(t *testing.T) {
+	s, got := changeable(t, 204, "")
+	from, err := parseCode(*s.code.Load())
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	for name, token := range map[string]string{
+		"none": "", "made up": strings.Repeat("0", 64), "someone else's": from.token(2, now),
+		"old": from.token(1, now.AddDate(0, 0, -2)), "another server's": settings{key: "x"}.token(1, now),
+	} {
+		resp := post(t, s, "1", "admin", url.Values{"token": {token}, "action": {"unban"}, "address": {"203.0.113.9"}})
+		if resp.GetStatusCode() != http.StatusOK {
+			t.Errorf("%s: %d", name, resp.GetStatusCode())
+		}
+		mustContain(t, string(resp.GetBody()), "Nothing was changed")
+	}
+	good := url.Values{"token": {from.token(1, now)}, "action": {"unban"}, "address": {"203.0.113.9"}}
+	if resp := post(t, s, "1", "user", good); resp.GetStatusCode() != http.StatusForbidden {
+		t.Errorf("someone who isn't an admin got %d", resp.GetStatusCode())
+	}
+	if resp := get(t, s, "/change", "admin"); resp.GetStatusCode() != http.StatusNotFound {
+		t.Errorf("a link made a change: %d", resp.GetStatusCode())
+	}
+	if len(*got) != 0 {
+		t.Errorf("sent %q", *got)
+	}
+	if !from.validToken(from.token(1, now.AddDate(0, 0, -1)), 1, now) {
+		t.Error("yesterday's token should still work")
+	}
+	mustContain(t, string(post(t, &server{}, "1", "admin", good).GetBody()), "isn&#39;t set up", "Not set up yet")
+}
+
+func TestRefusedChange(t *testing.T) {
+	for _, c := range []struct {
+		status       int
+		answer, want string
+	}{
+		{422, "<b>x</b> isn't an IP address\n", `role="alert">&lt;b&gt;x&lt;/b&gt; isn&#39;t an IP address.<`},
+		{403, "changes are off", "setup.sh --changes yes"},
+		{401, "wrong key", "rejected the connection code"},
+		{502, "x", "CrowdSec isn&#39;t answering"},
+		{404, "x", "may need an update"},
+	} {
+		s, _ := changeable(t, c.status, c.answer)
+		token := tokenOn(t, string(get(t, s, "/status", "admin").GetBody()))
+		form := url.Values{"token": {token}, "action": {"ban"}, "address": {`"><script>`}, "seconds": {"604800"}}
+		page := string(post(t, s, "1", "admin", form).GetBody())
+		mustContain(t, page, c.want, `value="&#34;&gt;&lt;script&gt;"`, `value="604800" selected`)
+		if strings.Contains(page, "<script>") || strings.Contains(page, `status good" role`) || strings.Count(page, "&lt;script") != 1 {
+			t.Errorf("%d: wrong page:\n%s", c.status, page)
+		}
+	}
+}
+
+func TestForms(t *testing.T) {
+	const bouncer = `{"name":"silo","address":"172.21.0.1","last_pull":null,"connected":true}`
+	page := helperPage(t, 200, fmt.Sprintf(editable, bouncer, true))
+	mustContain(t, page, `aria-label="Unban 203.0.113.9"`, `aria-label="Remove 203.0.113.7 from`, "Ban an address",
+		"Never ban an address", `value="86400" selected`, "Don't ban your own address",
+		`192.0.2.9 <span class="note">(from silo-allowlist.yaml)`, "Banned now: 1", "<td>Password guessing</td>", "Nothing was detected")
+	for _, text := range []string{"Remove 192.0.2.9", "Blocking is off, so", "only shows things", "added by hand"} {
+		if strings.Contains(page, text) {
+			t.Errorf("%q shouldn't be on the page", text)
+		}
+	}
+	nonce := regexp.MustCompile(`script-src 'nonce-(\w{20,})'`).FindStringSubmatch(page)
+	if nonce == nil || strings.Count(page, "<script") != 1 || !strings.Contains(page, `<script nonce="`+nonce[1]+`">`) {
+		t.Errorf("the page's own script can't run: %v", nonce)
+	}
+	mustContain(t, helperPage(t, 200, fmt.Sprintf(editable, "", true)), "a ban here doesn't block anyone")
+}
+
+func TestViewOnly(t *testing.T) {
+	for name, c := range map[string]struct {
+		body      string
+		want, not []string
+	}{
+		"off": {fmt.Sprintf(editable, "", false), []string{"--changes yes", "Never banned", "203.0.113.7"}, []string{"update.sh"}},
+		// v0.2.0 doesn't say who is never banned, and that mustn't look like nobody.
+		"old helper": {answer(`{"lines":1,"unread":0,"last":null}`, ""), []string{"<code>./update.sh</code> and then <code>./setup.sh --changes yes"}, []string{"Never banned"}},
+	} {
+		page := helperPage(t, 200, c.body)
+		mustContain(t, page, c.want...)
+		for _, text := range append(c.not, "<form", "<button") {
+			if strings.Contains(page, text) {
+				t.Errorf("%s: %q shouldn't be on the page", name, text)
+			}
+		}
+	}
+	page := helperPage(t, 200, strings.Replace(fmt.Sprintf(editable, "", true), `"never_problem":""`, `"never_problem":"Can't read it"`, 1))
+	mustContain(t, page, `status bad">Can&#39;t read it.`)
+}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"slices"
 	"strings"
@@ -15,6 +16,9 @@ import (
 // Keys for the helper start with this. Codes from v0.1.0 have CrowdSec's own keys, which
 // only give the ban list.
 const helperPrefix = "helper-"
+
+// byPage is the reason that the helper gives bans from this page.
+const byPage = "Added in Silo"
 
 var errNoCrowdSec = errors.New("CrowdSec isn't answering. If it just started, try again in a minute. Otherwise run ./check.sh in the crowdsec-for-silo folder")
 
@@ -37,6 +41,18 @@ type overview struct {
 	Alerts   []alert
 	Bans     []ban
 	OnlyBans bool // the code is from v0.1.0
+
+	Never        []allowed
+	NeverProblem string // why Never isn't complete
+	Blocks       bool   // whether a ban blocks anyone
+	CanChange    bool
+	OldHelper    bool // it's from v0.2.0, which can't make changes
+}
+
+// allowed is an address or range that's never banned.
+type allowed struct {
+	Address string `json:"address"`
+	From    string `json:"from"` // where it's from, or empty if this page can remove it
 }
 
 // helperStatus is what the helper answers. See status in helper/main.go.
@@ -64,6 +80,23 @@ type helperStatus struct {
 		Manual   bool   `json:"manual"`
 		Seconds  int    `json:"seconds"`
 	} `json:"bans"`
+	Never        []allowed `json:"never"`
+	NeverProblem string    `json:"never_problem"`
+	Changes      bool      `json:"changes"`
+}
+
+// askHelper returns the HTTP status and the answer.
+func (s settings) askHelper(ctx context.Context, method, path string, send io.Reader) (int, []byte, error) {
+	status, body, err := fetch(ctx, method, s.url.JoinPath("v1", path), "Authorization", "Bearer "+s.key, send)
+	switch {
+	case err != nil:
+		return 0, nil, err
+	case status == http.StatusUnauthorized:
+		return 0, nil, errKeyRejected
+	case status == http.StatusBadGateway:
+		return 0, nil, errNoCrowdSec
+	}
+	return status, body, nil
 }
 
 func (s settings) overview(ctx context.Context) (overview, error) {
@@ -71,32 +104,42 @@ func (s settings) overview(ctx context.Context) (overview, error) {
 		bans, err := s.bans(ctx)
 		return overview{Checks: []check{{"good", "CrowdSec is answering."}}, Bans: bans, OnlyBans: true}, err
 	}
-	u := s.url.JoinPath("v1", "status")
-	status, body, err := fetch(ctx, u, "Authorization", "Bearer "+s.key)
+	status, body, err := s.askHelper(ctx, http.MethodGet, "status", nil)
 	if err != nil {
 		return overview{}, err
 	}
-	switch status {
-	case http.StatusOK:
-	case http.StatusUnauthorized:
-		return overview{}, errKeyRejected
-	case http.StatusBadGateway:
-		return overview{}, errNoCrowdSec
-	default:
-		return overview{}, fmt.Errorf("%s answered with HTTP status %d. For a new connection code, run ./setup.sh --plugin in the crowdsec-for-silo folder", u.Host, status)
+	if status != http.StatusOK {
+		return overview{}, fmt.Errorf("%s answered with HTTP status %d. For a new connection code, run ./setup.sh --plugin in the crowdsec-for-silo folder", s.url.Host, status)
 	}
 	var h helperStatus
 	if err := json.Unmarshal(body, &h); err != nil || h.Reading == nil || h.Bouncers == nil || h.Alerts == nil || h.Bans == nil {
 		return overview{}, errors.New("The plugin can't read the helper's answer. One of them may need an update: run ./update.sh in the crowdsec-for-silo folder")
 	}
-	o := overview{Checks: append([]check{h.reading()}, h.blocking()...)}
+	o := overview{
+		Checks: append([]check{h.reading()}, h.blocking()...),
+		Never:  h.Never, NeverProblem: h.NeverProblem, CanChange: h.Changes, OldHelper: h.Never == nil,
+	}
+	for _, b := range h.Bouncers {
+		o.Blocks = o.Blocks || b.Connected
+	}
 	for _, a := range h.Alerts {
+		if a.Scenario == byPage { // CrowdSec also makes an alert for those
+			continue
+		}
 		o.Alerts = append(o.Alerts, alert{a.At, a.Address, reason(a.Scenario), a.Events})
 	}
 	for _, b := range h.Bans {
-		o.Bans = append(o.Bans, ban{b.Address, reason(b.Scenario), b.Manual, time.Duration(b.Seconds) * time.Second})
+		manual := b.Manual && b.Scenario != byPage // that says enough
+		o.Bans = append(o.Bans, ban{b.Address, reason(b.Scenario), manual, time.Duration(b.Seconds) * time.Second})
 	}
 	sortBans(o.Bans)
+	// An address can be banned more than once. The longest ban counts.
+	seen := map[string]bool{}
+	o.Bans = slices.DeleteFunc(o.Bans, func(b ban) bool {
+		again := seen[b.Address]
+		seen[b.Address] = true
+		return again
+	})
 	return o, nil
 }
 

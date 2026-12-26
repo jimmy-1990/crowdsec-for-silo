@@ -3,8 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-<meta http-equiv="refresh" content="60">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-{{.Nonce}}'; connect-src 'self'; base-uri 'none'; form-action 'self'">
 <title>CrowdSec - Silo</title>
 <style>
   :root { color-scheme: dark; }
@@ -22,6 +21,14 @@
   th { color: #a4a4ae; font-weight: 500; }
   td:first-child { overflow-wrap: anywhere; }
   .note { color: #a4a4ae; font-size: .9rem; }
+  form { display: flex; flex-wrap: wrap; gap: .5rem; align-items: end; margin: .75rem 0; }
+  td form { margin: 0; justify-content: end; }
+  label { display: grid; gap: .25rem; color: #a4a4ae; font-size: .9rem; }
+  input, select, button { box-sizing: border-box; min-height: 2.5rem; padding: .4rem .75rem; border: 1px solid #4b4b55; border-radius: 4px; background: #1c1c20; color: #e8e8ec; font: inherit; }
+  input { width: 18rem; max-width: 100%; }
+  button { background: #34343b; cursor: pointer; }
+  button:hover { background: #4b4b55; }
+  td button { min-height: 2rem; padding: .15rem .6rem; font-size: .9rem; }
   code { padding: .1rem .3rem; border-radius: 4px; background: #26262c; overflow-wrap: anywhere; }
 </style>
 </head>
@@ -29,6 +36,11 @@
 <main>
   <a href="/admin">Back to Silo</a>
   <h1>CrowdSec</h1>
+{{- if .Error}}
+  <p class="status bad" role="alert">{{.Error}}.</p>
+{{- else if .Done}}
+  <p class="status good" role="status">{{.Done}}</p>
+{{- end}}
 {{- if not .Configured}}
   <p class="status bad">Not set up yet. Paste the connection code from setup.sh into this plugin's settings.</p>
 {{- else if .Problem}}
@@ -42,10 +54,11 @@
 {{- if .Bans}}
   <div class="scroll">
   <table>
-    <thead><tr><th>Address</th><th>Reason</th><th>Time left</th></tr></thead>
+    <thead><tr><th>Address</th><th>Reason</th><th>Time left</th>{{if .CanChange}}<th></th>{{end}}</tr></thead>
     <tbody>
 {{- range .Bans}}
-      <tr><td>{{.Address}}</td><td>{{.Reason}}{{if .Manual}} <span class="note">(added by hand)</span>{{end}}</td><td>{{left .Left}}</td></tr>
+      <tr><td>{{.Address}}</td><td>{{.Reason}}{{if .Manual}} <span class="note">(added by hand)</span>{{end}}</td><td>{{left .Left}}</td>
+{{- if $.CanChange}}<td><form method="post" action="change"><input type="hidden" name="token" value="{{$.Token}}"><input type="hidden" name="action" value="unban"><input type="hidden" name="address" value="{{.Address}}"><button aria-label="Unban {{.Address}}">Unban</button></form></td>{{end}}</tr>
 {{- end}}
     </tbody>
   </table>
@@ -53,17 +66,67 @@
 {{- if gt .Total (len .Bans)}}
   <p class="note">Only the first {{len .Bans}} are shown.</p>
 {{- end}}
+{{- if .OnlyBans}}
   <p class="note">To unban one, run this in the crowdsec-for-silo folder, with <code>--range</code> instead of <code>--ip</code> if it contains a slash:<br>
   <code>docker compose exec crowdsec cscli decisions delete --ip ADDRESS</code></p>
+{{- end}}
 {{- else}}
   <p>Nobody is banned right now.</p>
 {{- end}}
   <p class="note">Addresses from CrowdSec's community blocklist aren't listed.</p>
+{{- if .CanChange}}
+  <form method="post" action="change">
+    <input type="hidden" name="token" value="{{.Token}}">
+    <input type="hidden" name="action" value="ban">
+    <label>Ban an address
+      <input name="address" type="text" required autocomplete="off" autocapitalize="off" spellcheck="false"{{if eq .Entered.Action "ban"}} value="{{.Entered.Address}}"{{end}}></label>
+    <label>For
+      <select name="seconds">
+{{- range lengths}}
+        <option value="{{.Seconds}}"{{if eq .Seconds $.Entered.Seconds}} selected{{end}}>{{.Text}}</option>
+{{- end}}
+      </select></label>
+    <button>Ban</button>
+  </form>
+  <p class="note">{{if .Blocks}}It can take a few seconds until a ban works. Don't ban your own address: you couldn't reach Silo from there anymore.
+{{- else}}Blocking is off, so for now a ban here doesn't block anyone.{{end}} For IPv6, the whole <code>/64</code> gets banned.</p>
+{{- end}}
+{{- if not (or .OnlyBans .OldHelper)}}
+  <h2>Never banned</h2>
+{{- if .NeverProblem}}
+  <p class="status bad">{{.NeverProblem}}.</p>
+{{- end}}
+{{- if .Never}}
+  <div class="scroll">
+  <table>
+    <tbody>
+{{- range .Never}}
+      <tr><td>{{.Address}}{{if .From}} <span class="note">(from {{.From}})</span>{{end}}</td>
+{{- if $.CanChange}}<td>{{if not .From}}<form method="post" action="change"><input type="hidden" name="token" value="{{$.Token}}"><input type="hidden" name="action" value="unallow"><input type="hidden" name="address" value="{{.Address}}"><button aria-label="Remove {{.Address}} from the never-ban list">Remove</button></form>{{end}}</td>{{end}}</tr>
+{{- end}}
+    </tbody>
+  </table>
+  </div>
+{{- end}}
+{{- if .CanChange}}
+  <form method="post" action="change">
+    <input type="hidden" name="token" value="{{.Token}}">
+    <input type="hidden" name="action" value="allow">
+    <label>Never ban an address or range
+      <input name="address" type="text" required autocomplete="off" autocapitalize="off" spellcheck="false"{{if eq .Entered.Action "allow"}} value="{{.Entered.Address}}"{{end}}></label>
+    <button>Add</button>
+  </form>
+{{- end}}
+  <p class="note">The rules never ban private addresses, such as the ones on your LAN.</p>
+{{- end}}
 {{- if .OnlyBans}}
   <p class="status">To also see whether blocking is on, whether Silo's log is being read, and recent
   alerts, run <code>./update.sh</code> and then <code>./setup.sh --plugin</code> in the crowdsec-for-silo
   folder. Paste the new connection code into this plugin's settings.</p>
 {{- else}}
+{{- if not .CanChange}}
+  <p class="status">This page only shows things. To also change who is banned here, run {{if .OldHelper}}<code>./update.sh</code> and then {{end}}<code>./setup.sh --changes yes</code> in the crowdsec-for-silo folder. The connection code stays the same.</p>
+{{- end}}
   <h2>Recent alerts</h2>
 {{- if .Alerts}}
   <div class="scroll">
@@ -82,5 +145,14 @@
 {{- end}}
 {{- end}}
 </main>
+<script nonce="{{.Nonce}}">
+  // Keeps the page current, but doesn't wipe what someone is typing. Asking for the page is
+  // enough to stay signed in: Silo gives plugin pages 5 minutes each time.
+  const timer = setInterval(() => {
+    const typing = [...document.querySelectorAll('input[type=text]')].some(i => i.value !== '' || i === document.activeElement);
+    if (typing) fetch('status').catch(() => {}); else location.replace('status');
+  }, 60000);
+  addEventListener('submit', () => clearInterval(timer));
+</script>
 </body>
 </html>

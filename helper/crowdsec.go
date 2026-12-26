@@ -25,7 +25,11 @@ const (
 
 type crowdsec struct {
 	cscli      []string
+	yq         string
+	allowFile  string // written by setup.sh
 	metricsURL string
+
+	changing sync.Mutex // one change at a time
 
 	mu   sync.Mutex
 	last *reading
@@ -63,31 +67,52 @@ func (c *crowdsec) status(ctx context.Context) (*status, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	var s status
-	var errs [4]error
+	var errs [5]error
 	var wg sync.WaitGroup
 	wg.Go(func() { s.Reading, errs[0] = c.read(ctx) })
 	wg.Go(func() { s.Bouncers, errs[1] = c.bouncers(ctx) })
 	wg.Go(func() { s.Alerts, errs[2] = c.alerts(ctx) })
 	wg.Go(func() { s.Bans, errs[3] = c.bans(ctx) })
+	wg.Go(func() {
+		s.Never, errs[4] = c.never(ctx)
+		var problem refusal
+		if errors.As(errs[4], &problem) {
+			s.NeverProblem, errs[4] = string(problem), nil
+		}
+	})
 	wg.Wait()
 	return &s, errors.Join(errs[:]...)
 }
 
-// run asks cscli for JSON. It never goes through a shell.
+// do runs cscli. It never goes through a shell.
+func (c *crowdsec) do(ctx context.Context, args ...string) error {
+	_, err := output(exec.CommandContext(ctx, c.cscli[0], append(slices.Clone(c.cscli[1:]), args...)...))
+	return err
+}
+
+// run asks cscli for JSON.
 func (c *crowdsec) run(ctx context.Context, into any, args ...string) error {
 	args = append(append(slices.Clone(c.cscli[1:]), args...), "-o", "json")
-	out, err := exec.CommandContext(ctx, c.cscli[0], args...).Output()
+	out, err := output(exec.CommandContext(ctx, c.cscli[0], args...))
 	if err != nil {
-		var exit *exec.ExitError
-		if errors.As(err, &exit) {
-			return fmt.Errorf("cscli %s: %w: %s", args, err, exit.Stderr)
-		}
-		return fmt.Errorf("cscli %s: %w", args, err)
+		return err
 	}
 	if err := json.Unmarshal(out, into); err != nil {
 		return fmt.Errorf("cscli %s: %w", args, err)
 	}
 	return nil
+}
+
+func output(cmd *exec.Cmd) ([]byte, error) {
+	out, err := cmd.Output()
+	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			return nil, fmt.Errorf("%s: %w: %s", cmd.Args, err, exit.Stderr)
+		}
+		return nil, fmt.Errorf("%s: %w", cmd.Args, err)
+	}
+	return out, nil
 }
 
 // read gets the counters from CrowdSec's metrics page.

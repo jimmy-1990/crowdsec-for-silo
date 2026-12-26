@@ -1,0 +1,180 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+const listsJSON = `[
+	{"name":"other","items":[{"value":"198.51.100.0/24","expiration":"0001-01-01T00:00:00Z"},
+		{"value":"198.51.101.1","expiration":"2026-01-02T03:04:05Z"}]},
+	{"name":"silo","items":[{"value":"203.0.113.7","expiration":"0001-01-01T00:00:00Z"},{"value":"2001:db8:5::/48"}]}]`
+
+func write(t *testing.T, dir, name, text string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// changed returns what cscli was told to do.
+func changed(t *testing.T, dir string) string {
+	t.Helper()
+	made, err := os.ReadFile(filepath.Join(dir, "changes"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	return string(made)
+}
+
+func TestNever(t *testing.T) {
+	lines := 5
+	c, dir := fake(t, &lines)
+	write(t, dir, "allowlists", listsJSON)
+	write(t, dir, "file", `["192.0.2.1","192.0.2.9"]`)
+	s, err := c.status(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []allowed{{"203.0.113.7", ""}, {"2001:db8:5::/48", ""}, {"192.0.2.9", "silo-allowlist.yaml"},
+		{"198.51.100.0/24", "CrowdSec's list other"}}
+	if !slices.Equal(s.Never, want) || s.NeverProblem != "" {
+		t.Errorf("got %q, %q", s.Never, s.NeverProblem)
+	}
+
+	// The rest of the page still works, but an address on the file must not get banned.
+	if err := os.Remove(filepath.Join(dir, "file")); err != nil {
+		t.Fatal(err)
+	}
+	if s, err = c.status(t.Context()); err != nil || !strings.Contains(s.NeverProblem, "can't read") || len(s.Never) != 2 {
+		t.Errorf("without the file: %q, %q, %v", s.Never, s.NeverProblem, err)
+	}
+	var problem refusal
+	if err := c.change(t.Context(), change{"ban", "203.0.113.50", 3600}); !errors.As(err, &problem) || changed(t, dir) != "" {
+		t.Errorf("banned without knowing who's on the list: %v", err)
+	}
+}
+
+func TestChanges(t *testing.T) {
+	for _, c := range []struct {
+		want change
+		does string
+	}{
+		{change{"ban", "203.0.113.50", 3600}, "decisions add --ip 203.0.113.50 --duration 3600s --reason Added in Silo"},
+		{change{"ban", "::ffff:203.0.113.50", 60}, "decisions add --ip 203.0.113.50 --duration 60s --reason Added in Silo"},
+		{change{"ban", "2001:db8::9", 60}, "decisions add --range 2001:db8::/64 --duration 60s --reason Added in Silo"},
+		{change{"unban", "203.0.113.50", 0}, "decisions delete --ip 203.0.113.50"},
+		{change{"unban", "2001:db8::/64", 0}, "decisions delete --range 2001:db8::/64"},
+		{change{"unban", "2001:db8::9", 0}, "decisions delete --ip 2001:db8::9"},
+		{change{"allow", "203.0.113.50", 0}, "allowlists add silo 203.0.113.50"},
+		{change{"allow", "203.0.113.50/24", 0}, "allowlists add silo 203.0.113.0/24"},
+		{change{"allow", "2001:db8::9", 0}, "allowlists add silo 2001:db8::/64"},
+		{change{"unallow", "203.0.113.7", 0}, "allowlists remove silo 203.0.113.7"},
+	} {
+		lines := 5
+		cs, dir := fake(t, &lines)
+		write(t, dir, "allowlists", listsJSON)
+		if err := cs.change(t.Context(), c.want); err != nil || changed(t, dir) != c.does+"\n" {
+			t.Errorf("%v: ran %q, %v", c.want, changed(t, dir), err)
+		}
+	}
+	lines := 5
+	c, dir := fake(t, &lines)
+	if err := c.change(t.Context(), change{"allow", "203.0.113.50", 0}); err != nil ||
+		changed(t, dir) != "allowlists create silo --description Added in Silo\nallowlists add silo 203.0.113.50\n" {
+		t.Errorf("first address: ran %q, %v", changed(t, dir), err)
+	}
+	write(t, dir, "broken", "")
+	var problem refusal
+	if err := c.change(t.Context(), change{"unban", "203.0.113.50", 0}); err == nil || errors.As(err, &problem) {
+		t.Errorf("a problem with cscli: %v", err)
+	}
+}
+
+func TestRefuses(t *testing.T) {
+	refused := map[change]string{
+		{"ban", "203.0.113.50", 59}:                 "a minute to a year",
+		{"ban", "203.0.113.50", maxSeconds + 1}:     "a minute to a year",
+		{"ban", "203.0.113.0/24", 60}:               "not ranges",
+		{"ban", "2001:db8::/48", 60}:                "not ranges",
+		{"ban", "203.0.113.7", 60}:                  "203.0.113.7 is on the never-ban list. It",
+		{"ban", "2001:db8:5:9::1", 60}:              "on the never-ban list, as 2001:db8:5::/48",
+		{"ban", "192.0.2.9", 60}:                    "on the never-ban list",
+		{"ban", "198.51.100.1", 60}:                 "on the never-ban list",
+		{"allow", "0.0.0.0/0", 0}:                   "so big",
+		{"allow", "::/0", 0}:                        "so big",
+		{"delete", "203.0.113.50", 0}:               "doesn't know",
+		{"ban", "203.0.113.50\n203.0.113.51", 3600}: "isn't an IP address",
+	}
+	for _, a := range []string{"192.168.1.2", "10.0.0.1", "172.17.0.1", "127.0.0.1", "169.254.1.1", "100.100.1.1",
+		"0.0.0.0", "224.0.0.1", "255.255.255.255", "::1", "fe80::1", "fd00::1", "ff02::1"} {
+		refused[change{"ban", a, 60}] = "is a private address"
+	}
+	for _, action := range []string{"ban", "unban", "allow", "unallow"} {
+		for _, a := range []string{"", "x", "--all", "203.0.113", "203.0.113.7/33", "fe80::1%eth0", " 203.0.113.50",
+			"::ffff:203.0.113.0/120", "203.0.113.7 --all"} {
+			refused[change{action, a, 60}] = "isn't an IP address"
+		}
+	}
+	lines := 5
+	c, dir := fake(t, &lines)
+	write(t, dir, "allowlists", listsJSON)
+	write(t, dir, "file", `["192.0.2.9"]`)
+	for want, why := range refused {
+		var problem refusal
+		if err := c.change(t.Context(), want); !errors.As(err, &problem) || !strings.Contains(err.Error(), why) {
+			t.Errorf("%+v: %v", want, err)
+		}
+	}
+	if made := changed(t, dir); made != "" {
+		t.Errorf("ran %q", made)
+	}
+}
+
+func TestChangeRequests(t *testing.T) {
+	var answer error
+	var got []change
+	ask := func(changes bool, key, body string) string {
+		h := newHandler("right", changes, nil, func(_ context.Context, c change) error {
+			got = append(got, c)
+			return answer
+		})
+		req := httptest.NewRequest("POST", "/v1/change", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+key)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		return strings.TrimSpace(fmt.Sprint(w.Code, " ", w.Body))
+	}
+	const body = `{"action":"ban","address":"203.0.113.50","seconds":3600}`
+	for _, c := range []struct{ got, want string }{
+		{ask(true, "wrong", body), "401 wrong key"},
+		{ask(false, "right", body), "403 changes are off"},
+		{ask(true, "right", "x"), "400 not a change"},
+		{ask(true, "right", `{"address":"`+strings.Repeat("1", 5000)+`"}`), "400 not a change"},
+	} {
+		if c.got != c.want {
+			t.Errorf("got %q, want %q", c.got, c.want)
+		}
+	}
+	if got != nil {
+		t.Errorf("made changes: %v", got)
+	}
+	if a := ask(true, "right", body); a != "204" || !slices.Equal(got, []change{{"ban", "203.0.113.50", 3600}}) {
+		t.Errorf("got %q, made %v", a, got)
+	}
+	answer = refusal("because")
+	if a := ask(true, "right", body); a != "422 because" {
+		t.Errorf("refused: %q", a)
+	}
+	answer = errors.New("something private")
+	if a := ask(true, "right", body); a != "502 CrowdSec isn't answering" {
+		t.Errorf("problem: %q", a)
+	}
+}

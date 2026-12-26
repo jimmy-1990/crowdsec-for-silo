@@ -56,7 +56,8 @@ services:
       LAPI_ADDRESS: ${LAPI_ADDRESS:-127.0.0.1}
       LAPI_PORT: ${LAPI_PORT:-8081}
 
-  # Answers the Silo plugin. It has no access to Docker or to the firewall.
+  # Answers the Silo plugin, and makes the changes it asks for if PLUGIN_CHANGES is yes.
+  # It has no access to Docker or to the firewall.
   helper:
     profiles: [plugin]
     build:
@@ -71,9 +72,12 @@ services:
     security_opt: ["no-new-privileges:true"]
     environment:
       PLUGIN_KEY: ${PLUGIN_KEY:-}
+      PLUGIN_CHANGES: ${PLUGIN_CHANGES:-no}
     ports:
       - "${HELPER_ADDRESS:-127.0.0.1}:${HELPER_PORT:-8082}:8080"
     volumes:
+      # The folder, because Docker keeps showing the old file if an editor replaces it.
+      - ./crowdsec/parsers:/parsers:ro
       - crowdsec-config:/etc/crowdsec:ro
       - crowdsec-data:/var/lib/crowdsec/data
     networks: [outbound]

@@ -1,13 +1,13 @@
 {
   "plugin_id": "crowdsec-for-silo",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "checksum": "__CHECKSUM__",
   "silo_api_version": "v1",
   "category": "Security",
   "presentation": {
     "display_name": "CrowdSec status",
-    "summary": "See who CrowdSec has banned for guessing passwords, and whether it works.",
-    "description_markdown": "Adds an admin page that shows whether CrowdSec is reading Silo's log, whether blocking is on, what it detected, and which addresses are banned, why, and for how long. It only reads. It needs [crowdsec-for-silo](https://github.com/jimmy-1990/crowdsec-for-silo), which does the detecting and the blocking.\n\nThe plugin connects only to the address in your connection code. Unofficial: not affiliated with or endorsed by CrowdSec or Silo Media L.L.C.",
+    "summary": "See and change who CrowdSec bans for guessing passwords, and whether it works.",
+    "description_markdown": "Adds an admin page that shows whether CrowdSec is reading Silo's log, whether blocking is on, what it detected, and which addresses are banned, why, and for how long. If you allow it during setup, you can also add and remove bans there, and choose addresses that are never banned. It needs [crowdsec-for-silo](https://github.com/jimmy-1990/crowdsec-for-silo), which does the detecting and the blocking.\n\nThe plugin connects only to the address in your connection code. Unofficial: not affiliated with or endorsed by CrowdSec or Silo Media L.L.C.",
     "setup_markdown": "1. Set up [crowdsec-for-silo](https://github.com/jimmy-1990/crowdsec-for-silo) on the machine that runs Silo, and say yes to the plugin. If you set it up before, run `./setup.sh --plugin` in its folder.\n2. Paste the connection code it prints into the settings on this page.",
     "homepage_url": "https://github.com/jimmy-1990/crowdsec-for-silo",
     "source_url": "https://github.com/jimmy-1990/crowdsec-for-silo/tree/main/plugin",
@@ -27,7 +27,7 @@
       "type": "http_routes.v1",
       "id": "status",
       "display_name": "CrowdSec status page",
-      "description": "An admin page with CrowdSec's status, alerts and current bans."
+      "description": "An admin page with CrowdSec's status, alerts, current bans and never-ban list."
     }
   ],
   "http_routes": [
@@ -39,6 +39,13 @@
       "navigable": true,
       "navigation_label": "CrowdSec",
       "navigation_kind": "admin"
+    },
+    {
+      "id": "change",
+      "method": "POST",
+      "path": "/change",
+      "access": "admin",
+      "navigable": false
     }
   ],
   "global_config_schema": [
