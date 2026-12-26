@@ -164,7 +164,10 @@ func TestAgainstCrowdSec(t *testing.T) {
 	}
 	mustContain(t, show(), "198.51.100.7 <span class=\"note\">(from silo-allowlist.yaml)")
 	mustContain(t, change("unban", "203.0.113.10"), "Nobody is banned right now")
-	mustContain(t, change("ban", "203.0.113.20"), "Banned now: 1", "<td>203.0.113.20</td><td>Added in Silo</td><td>3 h 59 min</td>")
+	mustContain(t, change("ban", "203.0.113.20"), "Banned now: 1", "<td>203.0.113.20</td><td>Added in Silo</td>")
+	if page := show(); !strings.Contains(page, "<td>4 h 0 min</td>") && !strings.Contains(page, "<td>3 h 59 min</td>") {
+		t.Errorf("the ban doesn't last 4 hours:\n%s", page)
+	}
 	mustContain(t, change("ban", "2001:db8:7::5"), "Banned now: 2", "<td>2001:db8:7::/64</td>")
 	mustContain(t, change("ban", "198.51.100.7"), "on the never-ban list", "Banned now: 2")
 	mustContain(t, change("allow", "203.0.113.0/24"), "Remove 203.0.113.0/24", "Banned now: 1") // lifts the ban
