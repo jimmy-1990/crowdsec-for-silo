@@ -49,9 +49,14 @@ func docker(t *testing.T, args ...string) string {
 func TestAgainstCrowdSec(t *testing.T) {
 	network := docker(t, "network", "create", fmt.Sprintf("silo-e2e-%d", os.Getpid()))
 	t.Cleanup(func() { docker(t, "network", "rm", network) })
-	id := docker(t, "run", "-d", "-v", "/etc/crowdsec", "-v", "/var/lib/crowdsec/data", "-p", "127.0.0.1::8080",
+	here, err := filepath.Abs("..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := docker(t, "run", "-d", "-v", "/etc/crowdsec", "-v", "/var/lib/crowdsec/data", "-v", "/settings",
+		"-v", here+"/crowdsec/start.sh:/silo/start.sh:ro", "-v", here+"/crowdsec/scenarios:/silo/scenarios:ro", "--entrypoint", "sh", "-p", "127.0.0.1::8080",
 		"--network", network, "--network-alias", "crowdsec", "-e", "DISABLE_ONLINE_API=true",
-		"-e", "BOUNCER_KEY_plugin="+testKey, crowdsecImage(t))
+		"-e", "BOUNCER_KEY_plugin="+testKey, crowdsecImage(t), "/silo/start.sh")
 	t.Cleanup(func() { docker(t, "rm", "-fv", id) })
 	cscli := func(args ...string) { docker(t, append([]string{"exec", id, "cscli"}, args...)...) }
 	address := "http://" + docker(t, "port", id, "8080/tcp")
@@ -179,6 +184,13 @@ func TestAgainstCrowdSec(t *testing.T) {
 	mustContain(t, change("ban", "203.0.113.20"), "Banned now: 1")
 	mustContain(t, change("ban", "2001:db8:8::5"), "Banned now: 2")
 	mustContain(t, change("unban", "2001:db8:8::/64"), "Banned now: 1")
+	mustContain(t, show(), "10 wrong passwords in quick succession from one address lead to a ban of 4 hours")
+	form := url.Values{"token": {tokenOn(t, show())}, "action": {"limits"}, "attempts": {"5"}, "seconds": {"604800"}}
+	if resp := ask("POST", "/change", form.Encode()); resp.GetStatusCode() != http.StatusSeeOther {
+		t.Errorf("limits: %s", resp.GetBody())
+	}
+	mustContain(t, show(), "5 wrong passwords in quick succession from one address lead to a ban of 7 days", "Banned now: 1")
+	mustContain(t, change("block", ""), "isn&#39;t running, so nothing was changed")
 	if err := os.Chmod(allowlist, 0o600); err != nil {
 		t.Fatal(err)
 	}

@@ -209,10 +209,12 @@ check_blocking() {
   bouncer=$(docker compose --profile enforce ps -aq bouncer)
   bouncer_state=
   [ -z "$bouncer" ] || bouncer_state=$(state "$bouncer")
+  # The Silo plugin can switch blocking off while the bouncer keeps running.
+  [ "$bouncer_state" != running ] || [ "$(crowdsec cat /settings/blocking 2>/dev/null)" != off ] || bouncer_state=off
   case "$bouncer_state" in
     running) ;;
-    ''|created|exited)
-      note "Blocking is off on this machine. To turn it on: docker compose --profile enforce up -d --build"
+    ''|created|exited|off)
+      note "Blocking is off on this machine. To turn it on: ./setup.sh --block"
       [ "$proxy_ok" = yes ] || note "Blocking here can't stop $proxied"
       return ;;
     *) fail "The bouncer is $bouncer_state, so nothing is blocked. Look at: docker compose logs bouncer"; return ;;

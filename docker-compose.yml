@@ -15,6 +15,7 @@ services:
 
   crowdsec:
     image: crowdsecurity/crowdsec:v1.8.3
+    entrypoint: [sh, /silo/start.sh] # applies the limits from the plugin's page
     restart: unless-stopped
     depends_on: [socket-proxy]
     environment:
@@ -37,8 +38,9 @@ services:
         read_only: true
         bind:
           create_host_path: false
-      - ./crowdsec/scenarios/silo-bf.yaml:/etc/crowdsec/scenarios/silo-bf.yaml:ro
-      - ./crowdsec/scenarios/silo-slow-bf.yaml:/etc/crowdsec/scenarios/silo-slow-bf.yaml:ro
+      - ./crowdsec/start.sh:/silo/start.sh:ro
+      - ./crowdsec/scenarios:/silo/scenarios:ro
+      - settings:/settings
       - crowdsec-config:/etc/crowdsec
       - crowdsec-data:/var/lib/crowdsec/data
     networks: [socket, outbound]
@@ -55,6 +57,8 @@ services:
       BOUNCER_KEY: ${BOUNCER_KEY:?run ./setup.sh first}
       LAPI_ADDRESS: ${LAPI_ADDRESS:-127.0.0.1}
       LAPI_PORT: ${LAPI_PORT:-8081}
+    volumes:
+      - settings:/settings
 
   # Answers the Silo plugin, and makes the changes it asks for if PLUGIN_CHANGES is yes.
   # It has no access to Docker or to the firewall.
@@ -80,6 +84,7 @@ services:
       - ./crowdsec/parsers:/parsers:ro
       - crowdsec-config:/etc/crowdsec:ro
       - crowdsec-data:/var/lib/crowdsec/data
+      - settings:/settings
     networks: [outbound]
 
 networks:
@@ -90,3 +95,4 @@ networks:
 volumes:
   crowdsec-config:
   crowdsec-data:
+  settings: # from the plugin's page

@@ -64,12 +64,13 @@ func fake(t *testing.T, lines *int) (*crowdsec, string) {
 	}))
 	t.Cleanup(metrics.Close)
 	return &crowdsec{cscli: []string{filepath.Join(dir, "cscli")}, yq: filepath.Join(dir, "yq"),
-		allowFile: filepath.Join(dir, "file"), metricsURL: metrics.URL}, dir
+		allowFile: filepath.Join(dir, "file"), settings: dir, metricsURL: metrics.URL}, dir
 }
 
 func TestStatus(t *testing.T) {
 	lines := 5
-	c, _ := fake(t, &lines)
+	c, dir := fake(t, &lines)
+	write(t, dir, bouncerFile, "on\n")
 	s, err := c.status(t.Context())
 	if err != nil {
 		t.Fatal(err)

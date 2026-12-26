@@ -20,7 +20,7 @@ const editable = `{"reading":{"lines":1,"unread":0,"last":null},"bouncers":[%s],
 	{"address":"203.0.113.9","scenario":"Added in Silo","manual":true,"seconds":60},
 	{"address":"203.0.113.9","scenario":"local/silo-bf","manual":false,"seconds":3600}],
 	"never":[{"address":"203.0.113.7","from":""},{"address":"192.0.2.9","from":"silo-allowlist.yaml"}],
-	"never_problem":"","changes":%t}`
+	"never_problem":"","limits":{"attempts":10,"seconds":14400},"blocking":"off","changes":%t}`
 
 // changeable is a plugin with a helper that answers changes like this, and what it got.
 func changeable(t *testing.T, status int, answer string) (*server, *[]string) {
@@ -76,6 +76,9 @@ func tokenOn(t *testing.T, page string) string {
 
 func TestChange(t *testing.T) {
 	for _, c := range []struct{ action, address, seconds, sent string }{
+		{"limits", "", "3600", `{"action":"limits","seconds":3600,"attempts":7}`},
+		{"block", "", "", `{"action":"block"}`},
+		{"unblock", "", "", `{"action":"unblock"}`},
 		{"ban", " 203.0.113.50 ", "86400", `{"action":"ban","address":"203.0.113.50","seconds":86400}`},
 		{"unban", "2001:db8::/64", "", `{"action":"unban","address":"2001:db8::/64"}`},
 		{"allow", "203.0.113.0/24", "", `{"action":"allow","address":"203.0.113.0/24"}`},
@@ -83,7 +86,11 @@ func TestChange(t *testing.T) {
 	} {
 		s, got := changeable(t, 204, "")
 		token := tokenOn(t, string(get(t, s, "/status", "admin").GetBody()))
-		resp := post(t, s, "1", "admin", url.Values{"token": {token}, "action": {c.action}, "address": {c.address}, "seconds": {c.seconds}})
+		var attempts []string
+		if c.action == "limits" {
+			attempts = []string{"7"}
+		}
+		resp := post(t, s, "1", "admin", url.Values{"token": {token}, "action": {c.action}, "address": {c.address}, "seconds": {c.seconds}, "attempts": attempts})
 		if resp.GetStatusCode() != http.StatusSeeOther || resp.GetHeaders()["Location"] != "status?done="+c.action {
 			t.Errorf("%s: %v", c.action, resp)
 		}
@@ -175,6 +182,24 @@ func TestForms(t *testing.T) {
 		t.Errorf("the page's own script can't run: %v", nonce)
 	}
 	mustContain(t, helperPage(t, 200, fmt.Sprintf(editable, "", true)), "a ban here doesn't block anyone")
+}
+
+func TestSettings(t *testing.T) {
+	page := helperPage(t, 200, fmt.Sprintf(editable, "", true))
+	mustContain(t, page, "<button>Turn on blocking</button>", "First check that your own address",
+		"10 wrong passwords in quick succession from one address lead to a ban of 4 hours.",
+		`max="20" required value="10"`, `<option value="14400" selected>4 hours`)
+	on := strings.Replace(fmt.Sprintf(editable, "", true), `"blocking":"off"`, `"blocking":"on"`, 1)
+	mustContain(t, helperPage(t, 200, on), "<button>Turn off blocking</button>")
+	no := strings.Replace(on, `"blocking":"on"`, `"blocking":""`, 1)
+	mustContain(t, helperPage(t, 200, no), "here, run <code>./setup.sh --changes yes")
+	// v0.3.0's helper
+	old := strings.Replace(no, `"limits":{"attempts":10,"seconds":14400},"blocking":"",`, "", 1)
+	page = helperPage(t, 200, old)
+	mustContain(t, page, "here, run <code>./update.sh</code> and then <code>./setup.sh --changes yes", "Ban an address")
+	if strings.Contains(page, "What gets banned") {
+		t.Error("the page shows limits that it doesn't know")
+	}
 }
 
 func TestViewOnly(t *testing.T) {

@@ -57,7 +57,7 @@ func TestNever(t *testing.T) {
 		t.Errorf("without the file: %q, %q, %v", s.Never, s.NeverProblem, err)
 	}
 	var problem refusal
-	if err := c.change(t.Context(), change{"ban", "203.0.113.50", 3600}); !errors.As(err, &problem) || changed(t, dir) != "" {
+	if err := c.change(t.Context(), change{Action: "ban", Address: "203.0.113.50", Seconds: 3600}); !errors.As(err, &problem) || changed(t, dir) != "" {
 		t.Errorf("banned without knowing who's on the list: %v", err)
 	}
 }
@@ -67,16 +67,16 @@ func TestChanges(t *testing.T) {
 		want change
 		does string
 	}{
-		{change{"ban", "203.0.113.50", 3600}, "decisions add --ip 203.0.113.50 --duration 3600s --reason Added in Silo"},
-		{change{"ban", "::ffff:203.0.113.50", 60}, "decisions add --ip 203.0.113.50 --duration 60s --reason Added in Silo"},
-		{change{"ban", "2001:db8::9", 60}, "decisions add --range 2001:db8::/64 --duration 60s --reason Added in Silo"},
-		{change{"unban", "203.0.113.50", 0}, "decisions delete --ip 203.0.113.50"},
-		{change{"unban", "2001:db8::/64", 0}, "decisions delete --range 2001:db8::/64"},
-		{change{"unban", "2001:db8::9", 0}, "decisions delete --ip 2001:db8::9"},
-		{change{"allow", "203.0.113.50", 0}, "allowlists add silo 203.0.113.50"},
-		{change{"allow", "203.0.113.50/24", 0}, "allowlists add silo 203.0.113.0/24"},
-		{change{"allow", "2001:db8::9", 0}, "allowlists add silo 2001:db8::/64"},
-		{change{"unallow", "203.0.113.7", 0}, "allowlists remove silo 203.0.113.7"},
+		{change{Action: "ban", Address: "203.0.113.50", Seconds: 3600}, "decisions add --ip 203.0.113.50 --duration 3600s --reason Added in Silo"},
+		{change{Action: "ban", Address: "::ffff:203.0.113.50", Seconds: 60}, "decisions add --ip 203.0.113.50 --duration 60s --reason Added in Silo"},
+		{change{Action: "ban", Address: "2001:db8::9", Seconds: 60}, "decisions add --range 2001:db8::/64 --duration 60s --reason Added in Silo"},
+		{change{Action: "unban", Address: "203.0.113.50"}, "decisions delete --ip 203.0.113.50"},
+		{change{Action: "unban", Address: "2001:db8::/64"}, "decisions delete --range 2001:db8::/64"},
+		{change{Action: "unban", Address: "2001:db8::9"}, "decisions delete --ip 2001:db8::9"},
+		{change{Action: "allow", Address: "203.0.113.50"}, "allowlists add silo 203.0.113.50"},
+		{change{Action: "allow", Address: "203.0.113.50/24"}, "allowlists add silo 203.0.113.0/24"},
+		{change{Action: "allow", Address: "2001:db8::9"}, "allowlists add silo 2001:db8::/64"},
+		{change{Action: "unallow", Address: "203.0.113.7"}, "allowlists remove silo 203.0.113.7"},
 	} {
 		lines := 5
 		cs, dir := fake(t, &lines)
@@ -87,40 +87,47 @@ func TestChanges(t *testing.T) {
 	}
 	lines := 5
 	c, dir := fake(t, &lines)
-	if err := c.change(t.Context(), change{"allow", "203.0.113.50", 0}); err != nil ||
+	if err := c.change(t.Context(), change{Action: "allow", Address: "203.0.113.50"}); err != nil ||
 		changed(t, dir) != "allowlists create silo --description Added in Silo\nallowlists add silo 203.0.113.50\n" {
 		t.Errorf("first address: ran %q, %v", changed(t, dir), err)
 	}
 	write(t, dir, "broken", "")
 	var problem refusal
-	if err := c.change(t.Context(), change{"unban", "203.0.113.50", 0}); err == nil || errors.As(err, &problem) {
+	if err := c.change(t.Context(), change{Action: "unban", Address: "203.0.113.50"}); err == nil || errors.As(err, &problem) {
 		t.Errorf("a problem with cscli: %v", err)
 	}
 }
 
 func TestRefuses(t *testing.T) {
 	refused := map[change]string{
-		{"ban", "203.0.113.50", 59}:                 "a minute to a year",
-		{"ban", "203.0.113.50", maxSeconds + 1}:     "a minute to a year",
-		{"ban", "203.0.113.0/24", 60}:               "not ranges",
-		{"ban", "2001:db8::/48", 60}:                "not ranges",
-		{"ban", "203.0.113.7", 60}:                  "203.0.113.7 is on the never-ban list. It",
-		{"ban", "2001:db8:5:9::1", 60}:              "on the never-ban list, as 2001:db8:5::/48",
-		{"ban", "192.0.2.9", 60}:                    "on the never-ban list",
-		{"ban", "198.51.100.1", 60}:                 "on the never-ban list",
-		{"allow", "0.0.0.0/0", 0}:                   "so big",
-		{"allow", "::/0", 0}:                        "so big",
-		{"delete", "203.0.113.50", 0}:               "doesn't know",
-		{"ban", "203.0.113.50\n203.0.113.51", 3600}: "isn't an IP address",
+		{Action: "ban", Address: "203.0.113.50", Seconds: 59}:                 "a minute to a year",
+		{Action: "ban", Address: "203.0.113.50", Seconds: maxSeconds + 1}:     "a minute to a year",
+		{Action: "ban", Address: "203.0.113.0/24", Seconds: 60}:               "not ranges",
+		{Action: "ban", Address: "2001:db8::/48", Seconds: 60}:                "not ranges",
+		{Action: "ban", Address: "203.0.113.7", Seconds: 60}:                  "203.0.113.7 is on the never-ban list. It",
+		{Action: "ban", Address: "2001:db8:5:9::1", Seconds: 60}:              "on the never-ban list, as 2001:db8:5::/48",
+		{Action: "ban", Address: "192.0.2.9", Seconds: 60}:                    "on the never-ban list",
+		{Action: "ban", Address: "198.51.100.1", Seconds: 60}:                 "on the never-ban list",
+		{Action: "allow", Address: "0.0.0.0/0"}:                               "so big",
+		{Action: "allow", Address: "::/0"}:                                    "so big",
+		{Action: "delete", Address: "203.0.113.50"}:                           "doesn't know",
+		{Action: "ban", Address: "203.0.113.50\n203.0.113.51", Seconds: 3600}: "isn't an IP address",
 	}
+	for _, l := range []limits{{2, 3600}, {21, 3600}, {0, 3600}, {-5, 3600}} {
+		refused[change{Action: "limits", Attempts: l.Attempts, Seconds: l.Seconds}] = "from 3 to 20"
+	}
+	refused[change{Action: "limits", Attempts: 5, Seconds: 3599}] = "an hour to a year"
+	refused[change{Action: "limits", Attempts: 5, Seconds: maxSeconds + 1}] = "an hour to a year"
+	refused[change{Action: "block"}] = "isn't running"
+	refused[change{Action: "unblock"}] = "isn't running"
 	for _, a := range []string{"192.168.1.2", "10.0.0.1", "172.17.0.1", "127.0.0.1", "169.254.1.1", "100.100.1.1",
 		"0.0.0.0", "224.0.0.1", "255.255.255.255", "::1", "fe80::1", "fd00::1", "ff02::1"} {
-		refused[change{"ban", a, 60}] = "is a private address"
+		refused[change{Action: "ban", Address: a, Seconds: 60}] = "is a private address"
 	}
 	for _, action := range []string{"ban", "unban", "allow", "unallow"} {
 		for _, a := range []string{"", "x", "--all", "203.0.113", "203.0.113.7/33", "fe80::1%eth0", " 203.0.113.50",
 			"::ffff:203.0.113.0/120", "203.0.113.7 --all"} {
-			refused[change{action, a, 60}] = "isn't an IP address"
+			refused[change{Action: action, Address: a, Seconds: 60}] = "isn't an IP address"
 		}
 	}
 	lines := 5
@@ -133,8 +140,8 @@ func TestRefuses(t *testing.T) {
 			t.Errorf("%+v: %v", want, err)
 		}
 	}
-	if made := changed(t, dir); made != "" {
-		t.Errorf("ran %q", made)
+	if made := changed(t, dir) + c.setting(limitsFile) + c.setting(blockingFile); made != "" {
+		t.Errorf("changed %q", made)
 	}
 }
 
@@ -166,7 +173,7 @@ func TestChangeRequests(t *testing.T) {
 	if got != nil {
 		t.Errorf("made changes: %v", got)
 	}
-	if a := ask(true, "right", body); a != "204" || !slices.Equal(got, []change{{"ban", "203.0.113.50", 3600}}) {
+	if a := ask(true, "right", body); a != "204" || !slices.Equal(got, []change{{Action: "ban", Address: "203.0.113.50", Seconds: 3600}}) {
 		t.Errorf("got %q, made %v", a, got)
 	}
 	answer = refusal("because")

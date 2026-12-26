@@ -27,6 +27,7 @@ type crowdsec struct {
 	cscli      []string
 	yq         string
 	allowFile  string // written by setup.sh
+	settings   string // folder, see settings.go
 	metricsURL string
 
 	changing sync.Mutex // one change at a time
@@ -81,6 +82,7 @@ func (c *crowdsec) status(ctx context.Context) (*status, error) {
 		}
 	})
 	wg.Wait()
+	s.Limits, s.Blocking = c.limits(), c.blocking()
 	return &s, errors.Join(errs[:]...)
 }
 
@@ -168,7 +170,10 @@ func (c *crowdsec) read(ctx context.Context) (reading, error) {
 	return now, nil
 }
 
-// bouncers lists what does the blocking. "silo" is the one on this machine.
+// ourBouncer is the one on this machine.
+const ourBouncer = "silo"
+
+// bouncers lists what does the blocking.
 func (c *crowdsec) bouncers(ctx context.Context) ([]bouncer, error) {
 	var all []struct {
 		Name     string     `json:"name"`
@@ -188,7 +193,11 @@ func (c *crowdsec) bouncers(ctx context.Context) ([]bouncer, error) {
 		if old, ok := latest[name]; ok && (b.LastPull == nil || old.LastPull != nil && old.LastPull.After(*b.LastPull)) {
 			continue
 		}
-		latest[name] = bouncer{name, b.Address, b.LastPull, b.LastPull != nil && time.Since(*b.LastPull) < connectedFor}
+		connected := b.LastPull != nil && time.Since(*b.LastPull) < connectedFor
+		if name == ourBouncer && c.blocking() != "on" {
+			connected = false // switched off or stopped, maybe only just now
+		}
+		latest[name] = bouncer{name, b.Address, b.LastPull, connected}
 	}
 	found := []bouncer{}
 	for _, b := range latest {
