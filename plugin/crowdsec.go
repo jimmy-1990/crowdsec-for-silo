@@ -60,7 +60,7 @@ func parseCode(code string) (settings, error) {
 func (s settings) bans(ctx context.Context) ([]ban, error) {
 	u := s.url.JoinPath("v1", "decisions")
 	u.RawQuery = "type=ban&origins=crowdsec,cscli"
-	status, body, err := fetch(ctx, u, "X-Api-Key", s.key)
+	status, body, err := fetch(ctx, http.MethodGet, u, "X-Api-Key", s.key, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -97,8 +97,8 @@ func (s settings) bans(ctx context.Context) ([]ban, error) {
 }
 
 // fetch sends the key in this header, and returns the HTTP status and what came back.
-func fetch(ctx context.Context, u *url.URL, header, key string) (int, []byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+func fetch(ctx context.Context, method string, u *url.URL, header, key string, send io.Reader) (int, []byte, error) {
+	req, err := http.NewRequestWithContext(ctx, method, u.String(), send)
 	if err != nil {
 		return 0, nil, errBadCode
 	}

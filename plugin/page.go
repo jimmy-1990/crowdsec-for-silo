@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/rand"
 	_ "embed"
 	"fmt"
 	"html/template"
@@ -14,18 +15,29 @@ const maxRows = 500
 //go:embed page.html
 var pageHTML string
 
-var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{"left": left, "ago": ago}).Parse(pageHTML))
+var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{
+	"left": left, "ago": ago, "lengths": func() any { return lengths },
+}).Parse(pageHTML))
 
 type page struct {
 	Configured bool
 	Problem    string
 	Total      int
+	Done       string // what was just changed
+	Error      string // why it wasn't
+	Entered    change // so that nobody has to type it again after an error
+	Token      string
+	Nonce      string // marks the page's own script as the only one that may run
 	overview
 }
 
 func (p page) render() ([]byte, error) {
 	p.Total = len(p.Bans)
 	p.Bans = p.Bans[:min(p.Total, maxRows)]
+	p.Nonce = rand.Text()
+	if p.Entered.Seconds == 0 {
+		p.Entered.Seconds = usualLength
+	}
 	var out bytes.Buffer
 	err := pageTemplate.Execute(&out, p)
 	return out.Bytes(), err

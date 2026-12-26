@@ -9,14 +9,16 @@ allowlist=crowdsec/parsers/silo-allowlist.yaml
 usage() {
   cat <<'E'
 Usage: ./setup.sh [--container NAME] [--allow ADDRESS]... [--block] [--plugin]
-                  [--no-sharing] [--no-input]
+                  [--changes yes|no] [--no-sharing] [--no-input]
 
   --container NAME  Silo's container name. Found automatically if left out.
   --allow ADDRESS   Never ban this address or range. Can be repeated.
                     An IPv6 address counts as its whole /64.
   --block           Turn on blocking at this machine's firewall.
   --plugin          Print a connection code for the Silo plugin. After an earlier
-                    setup, only do that.
+                    setup, only do that. The code stays the same.
+  --changes yes|no  Whether Silo's admins can change who is banned in the plugin, or only
+                    see it. Includes --plugin.
   --no-sharing      Don't tell CrowdSec's central service about the attacks it sees,
                     and go without its community blocklist.
   --no-input        Ask nothing. Fails if the Silo container isn't clear.
@@ -138,6 +140,17 @@ ask_plugin() {
   case "$answer" in [Yy]|[Yy][Ee][Ss]) plugin=yes ;; esac
 }
 
+ask_changes() {
+  cat <<'E'
+
+The plugin can also let you remove bans, add bans, and choose addresses that are never
+banned. Everyone who is an admin in Silo could then do that.
+E
+  printf 'Allow changes in the plugin? [y/N] '
+  read -r answer || die "Cancelled, nothing written."
+  case "$answer" in [Yy]|[Yy][Ee][Ss]) changes=yes ;; *) changes=no ;; esac
+}
+
 write_allowlist() {
   ips= ranges=
   for a in $allow; do
@@ -206,7 +219,11 @@ prepare_plugin() {
 machine's private address, then run: ./setup.sh --plugin"
       set_setting HELPER_ADDRESS "$address" ;;
   esac
-  [ -n "$(setting PLUGIN_KEY)" ] || set_setting PLUGIN_KEY "helper-$(random_key)"
+  [ -n "$(setting PLUGIN_KEY)" ] || { set_setting PLUGIN_KEY "helper-$(random_key)"; new_code=yes; }
+  [ -z "$changes" ] || [ "$(setting PLUGIN_CHANGES)" = "$changes" ] || set_setting PLUGIN_CHANGES "$changes"
+  # The helper shows the allowlist, and has no rights to files that only their owner can read.
+  chmod a+rx crowdsec/parsers
+  chmod a+r "$allowlist"
   profiles=$(setting COMPOSE_PROFILES)
   case ",$profiles," in
     *,plugin,*) ;;
@@ -388,7 +405,7 @@ blocking containers. If you changed HELPER_ADDRESS in .env yourself, check that 
   code="$url#$(setting PLUGIN_KEY)"
 }
 
-container= allow= ask=yes block=no plugin=no sharing= line= code=
+container= allow= ask=yes block=no plugin=no changes= sharing= line= code= new_code=no
 [ -t 0 ] || ask=no
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -400,6 +417,9 @@ while [ $# -gt 0 ]; do
       allow="$allow $2"; shift 2 ;;
     --block) block=yes; shift ;;
     --plugin) plugin=yes; shift ;;
+    --changes)
+      case "${2-}" in yes|no) ;; *) die "--changes needs yes or no" ;; esac
+      changes=$2 plugin=yes; shift 2 ;;
     --no-sharing) sharing=no; shift ;;
     --no-input) ask=no; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -432,6 +452,10 @@ if [ "$need_env" = yes ] && [ "$ask" = yes ]; then
   [ -n "$sharing" ] || ask_sharing
   [ "$plugin" = yes ] || ask_plugin
 fi
+if [ "$plugin" = yes ] && [ "$ask" = yes ] && [ -z "$changes" ]; then
+  [ "$need_env" = yes ] || changes=$(setting PLUGIN_CHANGES)
+  [ -n "$changes" ] || ask_changes
+fi
 : "${sharing:=yes}"
 [ "$need_allowlist" = yes ] && { write_allowlist; echo "Wrote $allowlist"; }
 [ "$need_env" = yes ] && { write_env; echo "Wrote .env"; }
@@ -455,14 +479,17 @@ printf '\nChecking everything:\n'
 result=0
 ./check.sh </dev/null || result=$?
 if [ -n "$code" ]; then
-  cat <<E
-
-Paste this connection code into the plugin's settings in Silo. Treat it like a password.
-
-  $code
-
-The README has the steps, under "See it inside Silo".
-E
+  if [ "$new_code" = yes ]; then
+    printf "\nPaste this connection code into the plugin's settings in Silo. Treat it like a password.\n"
+  else
+    printf "\nThe connection code for the plugin is the same as before. If the plugin already has it,\nyou're done. Treat it like a password.\n"
+  fi
+  printf '\n  %s\n\nThe README has the steps, under "See it inside Silo".\n' "$code"
+  if [ "$(setting PLUGIN_CHANGES)" = yes ]; then
+    echo "Silo's admins can change who is banned there. To turn that off: ./setup.sh --changes no"
+  else
+    echo "The plugin only shows things. To also make changes there: ./setup.sh --changes yes"
+  fi
   if crowdsec cscli bouncers inspect silo-plugin >/dev/null 2>&1; then
     cat <<'E'
 

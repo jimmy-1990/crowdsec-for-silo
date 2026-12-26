@@ -178,10 +178,11 @@ class Setup(unittest.TestCase):
 
     def test_everything_in_one_go(self):
         self.sign_in(ip="203.0.113.7")
-        self.assertEqual(self.run_setup(answers=["n", "y", "", "y", "y"]), 0, self.output)
+        self.assertEqual(self.run_setup(answers=["n", "y", "y", "", "y", "y"]), 0, self.output)
         self.assertEqual(self.setting("DISABLE_ONLINE_API"), "true")
         self.assertEqual(self.setting("LAPI_ADDRESS"), "127.0.0.1")
         self.assertEqual(self.setting("COMPOSE_PROFILES"), "plugin")
+        self.assertEqual(self.setting("PLUGIN_CHANGES"), "yes")
         self.assertIn("The wrong password came from 203.0.113.7.", self.output)
         self.assertIn('    - "203.0.113.7"\n  cidr: []', self.allowlist.read_text())
         self.assertIn("restart crowdsec", self.calls())
@@ -239,7 +240,7 @@ class Setup(unittest.TestCase):
         self.assertIn("http://172.17.0.1:8082#helper-", self.output)
 
     def test_cancelling_writes_nothing(self):
-        for answers in (["\x04"], ["", "\x04"]):
+        for answers in (["\x04"], ["", "\x04"], ["", "y", "\x04"]):
             self.assertEqual(self.run_setup(answers=answers), 1, self.output)
             self.assertNothingWritten()
 
@@ -293,11 +294,12 @@ class Setup(unittest.TestCase):
                      self.env.read_text())
         self.env.write_text(old)
         (self.dir / "key").touch()  # v0.1.0's
-        self.assertEqual(self.run_setup("--plugin", answers=[]), 0, self.output)
+        self.assertEqual(self.run_setup("--plugin", answers=[""]), 0, self.output)
         key = self.setting("PLUGIN_KEY")
         self.assertRegex(key, "^helper-[0-9a-f]{64}$")
         self.assertEqual(self.env.read_text(), old + "HELPER_ADDRESS=172.17.0.1\n"
-                         f"PLUGIN_KEY={key}\nCOMPOSE_PROFILES=plugin\n")
+                         f"PLUGIN_KEY={key}\nPLUGIN_CHANGES=no\nCOMPOSE_PROFILES=plugin\n")
+        self.assertIn("Paste this connection code", self.output)
         self.assertEqual(self.env.stat().st_mode & 0o777, 0o600)
         self.assertIn(f"\n  http://172.17.0.1:8082#{key}\n", self.output)
         self.assertIn("bouncers delete silo-plugin", self.output)
@@ -305,10 +307,31 @@ class Setup(unittest.TestCase):
 
         after = self.env.read_text()
         (self.dir / "key").unlink()
-        self.assertEqual(self.run_setup("--plugin"), 0, self.output)
+        self.assertEqual(self.run_setup("--plugin", answers=[]), 0, self.output)
+        self.assertIn("same as before", self.output)
+        self.assertNotIn("Allow changes", self.output)
         self.assertIn(f"#{key}\n", self.output)
         self.assertNotIn("bouncers delete", self.output)
         self.assertEqual(self.env.read_text(), after)
+
+    def test_allowing_changes(self):
+        """Off until someone says yes, and turning it on keeps the connection code."""
+        self.assertEqual(self.run_setup("--plugin"), 0, self.output)
+        key = self.setting("PLUGIN_KEY")
+        self.assertEqual(self.setting("PLUGIN_CHANGES"), "")
+        self.assertIn("only shows things", self.output)
+        self.assertEqual(self.run_setup("--plugin", answers=["y"]), 0, self.output)
+        self.assertEqual(self.setting("PLUGIN_CHANGES"), "yes")
+        self.assertEqual(self.run_setup("--plugin"), 0, self.output)
+        self.assertEqual(self.setting("PLUGIN_CHANGES"), "yes")
+        self.allowlist.chmod(0o600)
+        for changes in ("no", "yes"):
+            self.assertEqual(self.run_setup("--changes", changes, answers=[]), 0, self.output)
+            self.assertEqual(self.setting("PLUGIN_CHANGES"), changes)
+            self.assertIn(f"#{key}\n", self.output)
+        self.assertEqual(self.allowlist.stat().st_mode & 0o777, 0o644)
+        self.assertEqual(self.run_setup("--changes", "maybe"), 1, self.output)
+        self.assertIn("needs yes or no", self.output)
 
     def test_plugin_keeps_other_settings(self):
         self.assertEqual(self.run_setup(), 0, self.output)

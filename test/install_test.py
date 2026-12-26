@@ -226,6 +226,13 @@ class Install(unittest.TestCase):
         return json.loads(self.host(f"docker exec silo-stack-silo-1 wget -q -O - --header"
                                     f" 'Authorization: Bearer {key}' '{url}/v1/status'"))
 
+    def plugin_change(self, output, **change):
+        """Asks the helper for a change, as the plugin does. Returns whether it was made."""
+        url, key = re.search(r"^  (http://\S+)#(\S+?)\r?$", output, re.M).groups()
+        return "made" in self.host(
+            f"docker exec silo-stack-silo-1 wget -q -O - --header 'Authorization: Bearer {key}'"
+            f" --post-data '{json.dumps(change)}' '{url}/v1/change' && echo made || echo refused")
+
     def test_blocks_guessing(self):
         self.assertIn("The wrong password came from 198.18.79.9.", self.setup_output)
         self.assertIn("OK    CrowdSec understands Silo's sign-in lines", self.setup_output)
@@ -280,6 +287,23 @@ class Install(unittest.TestCase):
         with self.subTest("running it again prints the same code"):
             code = re.search(r"http://\S+#\S+", output).group()
             self.assertIn(code, self.host("./setup.sh --plugin"))
+        with self.subTest("changes only work once they're turned on"):
+            ban = {"action": "ban", "address": "198.18.79.32", "seconds": 3600}
+            self.assertFalse(self.plugin_change(output, **ban))
+            self.assertIn(code, self.host("./setup.sh --changes yes"))
+            self.assertIn("198.18.79.9", [a["address"] for a in self.plugin_status(output)["never"]])
+            self.assertTrue(self.reaches("198.18.79.32"))
+            self.assertTrue(self.plugin_change(output, **ban))
+            self.wait(lambda: not self.reaches("198.18.79.32"))
+            self.assertTrue(self.plugin_change(output, action="unban", address="198.18.79.32"))
+            self.wait(lambda: self.reaches("198.18.79.32"))
+        with self.subTest("the never-ban list works right away, and lifts a ban"):
+            self.assertTrue(self.plugin_change(output, action="allow", address="198.18.79.33"))
+            self.guess("198.18.79.33")
+            self.assertTrue(self.plugin_change(output, action="allow", address="198.18.79.30"))
+            self.wait(lambda: self.reaches("198.18.79.30"))
+            time.sleep(15)  # the bouncer asks for bans every 10 seconds
+            self.assertTrue(self.reaches("198.18.79.33"))
         with self.subTest("removing it, then all in one go on a new install"):
             self.host("docker compose --profile '*' down -v")
             self.assertEqual(self.host("docker ps -aq --filter label=com.docker.compose.project=crowdsec-for-silo"), "")

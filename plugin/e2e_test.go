@@ -4,6 +4,8 @@ package main
 
 import (
 	"fmt"
+	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -52,7 +54,7 @@ func TestAgainstCrowdSec(t *testing.T) {
 		"-e", "BOUNCER_KEY_plugin="+testKey, crowdsecImage(t))
 	t.Cleanup(func() { docker(t, "rm", "-fv", id) })
 	cscli := func(args ...string) { docker(t, append([]string{"exec", id, "cscli"}, args...)...) }
-	url := "http://" + docker(t, "port", id, "8080/tcp")
+	address := "http://" + docker(t, "port", id, "8080/tcp")
 
 	binary := filepath.Join(t.TempDir(), "plugin")
 	if out, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
@@ -77,7 +79,7 @@ func TestAgainstCrowdSec(t *testing.T) {
 
 	check := func(key string) *pluginv1.TestConfigurationResponse {
 		resp, err := pluginv1.NewConfigurationChecksClient(host.Conn()).TestConfiguration(t.Context(),
-			&pluginv1.TestConfigurationRequest{Config: config(t, url+"#"+key), EditedKey: configKey, BeforeSave: true})
+			&pluginv1.TestConfigurationRequest{Config: config(t, address+"#"+key), EditedKey: configKey, BeforeSave: true})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -92,18 +94,20 @@ func TestAgainstCrowdSec(t *testing.T) {
 		t.Errorf("wrong key: %v", resp)
 	}
 
-	if _, err := host.Runtime().Configure(t.Context(), &pluginv1.ConfigureRequest{Config: config(t, url+"#"+testKey)}); err != nil {
+	if _, err := host.Runtime().Configure(t.Context(), &pluginv1.ConfigureRequest{Config: config(t, address+"#"+testKey)}); err != nil {
 		t.Fatal(err)
 	}
-	show := func() string {
+	ask := func(method, path, body string) *pluginv1.HandleHTTPResponse {
 		resp, err := pluginv1.NewHttpRoutesClient(host.Conn()).Handle(t.Context(), &pluginv1.HandleHTTPRequest{
-			Method: "GET", Path: "/status", Headers: map[string]string{"X-Silo-User-Id": "1", "X-Silo-User-Role": "admin"},
+			Method: method, Path: path, Body: []byte(body),
+			Headers: map[string]string{"X-Silo-User-Id": "1", "X-Silo-User-Role": "admin"},
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		return string(resp.GetBody())
+		return resp
 	}
+	show := func() string { return string(ask("GET", "/status", "").GetBody()) }
 	mustContain(t, show(), "Nobody is banned right now")
 
 	cscli("decisions", "add", "--ip", "203.0.113.10", "--reason", "local/silo-bf", "--duration", "90m30s")
@@ -117,12 +121,21 @@ func TestAgainstCrowdSec(t *testing.T) {
 	mustContain(t, show(), "Nobody is banned right now")
 
 	// The same with the helper, with as few rights as in docker-compose.yml.
+	parsers := t.TempDir()
+	if err := os.Chmod(parsers, 0o755); err != nil { // the helper isn't allowed to read others' folders
+		t.Fatal(err)
+	}
+	allowlist := filepath.Join(parsers, "silo-allowlist.yaml")
+	const inFile = "whitelist:\n  ip:\n    - \"192.0.2.1\" # example\n    - \"198.51.100.7\"\n  cidr: []\n"
+	if err := os.WriteFile(allowlist, []byte(inFile), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	image := docker(t, "build", "-q", "--build-arg", "CROWDSEC="+crowdsecImage(t), "../helper")
 	helper := docker(t, "run", "-d", "--volumes-from", id, "--network", network, "-p", "127.0.0.1::8080", "--init",
 		"--read-only", "--tmpfs", "/tmp", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
-		"-e", "PLUGIN_KEY="+helperKey, image)
+		"-v", parsers+":/parsers:ro", "-e", "PLUGIN_KEY="+helperKey, "-e", "PLUGIN_CHANGES=yes", image)
 	t.Cleanup(func() { docker(t, "rm", "-f", helper) })
-	url = "http://" + docker(t, "port", helper, "8080/tcp")
+	address = "http://" + docker(t, "port", helper, "8080/tcp")
 	for deadline := time.Now().Add(time.Minute); !check(helperKey).GetOk(); time.Sleep(time.Second) {
 		if time.Now().After(deadline) {
 			t.Fatalf("the helper didn't accept the key: %s", check(helperKey).GetMessage())
@@ -131,7 +144,7 @@ func TestAgainstCrowdSec(t *testing.T) {
 	if resp := check(helperPrefix + "wrong"); resp.GetOk() || !strings.Contains(resp.GetMessage(), "rejected the connection code") {
 		t.Errorf("wrong key: %v", resp)
 	}
-	if _, err := host.Runtime().Configure(t.Context(), &pluginv1.ConfigureRequest{Config: config(t, url+"#"+helperKey)}); err != nil {
+	if _, err := host.Runtime().Configure(t.Context(), &pluginv1.ConfigureRequest{Config: config(t, address+"#"+helperKey)}); err != nil {
 		t.Fatal(err)
 	}
 	mustContain(t, show(), "Nobody is banned right now", "hasn&#39;t read anything", "Blocking is off on this machine",
@@ -139,6 +152,34 @@ func TestAgainstCrowdSec(t *testing.T) {
 	cscli("decisions", "add", "--ip", "203.0.113.10", "--reason", "local/silo-bf", "--duration", "90m30s")
 	mustContain(t, show(), "Banned now: 1", "<td>203.0.113.10</td><td>Password guessing", "<td>1 h 30 min</td>",
 		"<td>less than a minute ago</td><td>203.0.113.10</td><td>Password guessing</td><td>1</td>")
+
+	// Every change on the page, the way a browser asks for it.
+	change := func(action, address string) string {
+		form := url.Values{"token": {tokenOn(t, show())}, "action": {action}, "address": {address}, "seconds": {"14400"}}
+		resp := ask("POST", "/change", form.Encode())
+		if resp.GetStatusCode() == http.StatusSeeOther {
+			return show()
+		}
+		return string(resp.GetBody())
+	}
+	mustContain(t, show(), "198.51.100.7 <span class=\"note\">(from silo-allowlist.yaml)")
+	mustContain(t, change("unban", "203.0.113.10"), "Nobody is banned right now")
+	mustContain(t, change("ban", "203.0.113.20"), "Banned now: 1", "<td>203.0.113.20</td><td>Added in Silo</td><td>3 h 59 min</td>")
+	mustContain(t, change("ban", "2001:db8:7::5"), "Banned now: 2", "<td>2001:db8:7::/64</td>")
+	mustContain(t, change("ban", "198.51.100.7"), "on the never-ban list", "Banned now: 2")
+	mustContain(t, change("allow", "203.0.113.0/24"), "Remove 203.0.113.0/24", "Banned now: 1") // lifts the ban
+	mustContain(t, change("allow", "2001:db8:7::9"), "Remove 2001:db8:7::/64", "Nobody is banned right now")
+	mustContain(t, change("ban", "203.0.113.20"), "on the never-ban list, as 203.0.113.0/24")
+	if page := change("unallow", "203.0.113.0/24"); strings.Contains(page, "203.0.113.0/24") {
+		t.Errorf("still on the never-ban list:\n%s", page)
+	}
+	mustContain(t, change("ban", "203.0.113.20"), "Banned now: 1")
+	mustContain(t, change("ban", "2001:db8:8::5"), "Banned now: 2")
+	mustContain(t, change("unban", "2001:db8:8::/64"), "Banned now: 1")
+	if err := os.Chmod(allowlist, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mustContain(t, change("ban", "203.0.113.30"), "can&#39;t read", "Banned now: 1")
 
 	docker(t, "stop", id)
 	mustContain(t, show(), "CrowdSec isn&#39;t answering")
