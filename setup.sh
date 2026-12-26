@@ -1,7 +1,7 @@
 #!/bin/sh
 # Sets everything up: finds Silo, starts CrowdSec, tries it with a real sign-in, and turns
-# on blocking if you want it. Safe to run again: it never overwrites .env or the allowlist.
-# For the Silo plugin, it adds settings to .env.
+# on blocking if you want it. Safe to run again: it keeps what's in .env and the allowlist,
+# and only adds what you ask for.
 set -euf
 cd "$(dirname "$0")"
 allowlist=crowdsec/parsers/silo-allowlist.yaml
@@ -9,7 +9,8 @@ allowlist=crowdsec/parsers/silo-allowlist.yaml
 usage() {
   cat <<'E'
 Usage: ./setup.sh [--container NAME] [--allow ADDRESS]... [--block] [--plugin]
-                  [--changes yes|no] [--no-sharing] [--no-input]
+                  [--changes yes|no] [--no-plugin] [--proxy ADDRESS]
+                  [--no-sharing] [--no-input]
 
   --container NAME  Silo's container name. Found automatically if left out.
   --allow ADDRESS   Never ban this address or range. Can be repeated.
@@ -19,6 +20,10 @@ Usage: ./setup.sh [--container NAME] [--allow ADDRESS]... [--block] [--plugin]
                     setup, only do that. The code stays the same.
   --changes yes|no  Whether Silo's admins can make changes in the plugin, such as who is
                     banned, or only see things. Includes --plugin.
+  --no-plugin       After an earlier setup, remove what the Silo plugin needs here.
+  --proxy ADDRESS   Block at a reverse proxy on another machine. The address is the
+                    proxy's private one, such as 192.168.1.20. Prints a command to run
+                    on the proxy. Can be run again, it's the same command each time.
   --no-sharing      Don't tell CrowdSec's central service about the attacks it sees,
                     and go without its community blocklist.
   --no-input        Ask nothing. Fails if the Silo container isn't clear.
@@ -66,6 +71,18 @@ valid_address() {
       if (n == 2 && (part[2] !~ /^[0-9]+$/ || length(part[2]) > 3 || part[2] + 0 < 1 || part[2] + 0 > max)) bad()
     }
     END { exit failed }'
+}
+
+# On a home network, or a VPN such as Tailscale. What the proxy and CrowdSec tell each other
+# isn't encrypted, so it has to stay on a private network.
+private_ipv4() {
+  case "$1" in
+    */*|*:*) return 1 ;;
+    10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*) ;;
+    100.6[4-9].*|100.[7-9][0-9].*|100.1[01][0-9].*|100.12[0-7].*) ;;
+    *) return 1 ;;
+  esac
+  valid_address "$1"
 }
 
 # Prints "name state" for every container made from Silo's image.
@@ -134,10 +151,10 @@ E
 }
 
 ask_plugin() {
-  printf "\nAn optional plugin can show in Silo's admin area who is banned and whether this works.\n"
-  printf 'Use the plugin? [y/N] '
+  printf "\nA plugin can show all this in Silo's admin area: who is banned, and whether this works.\n"
+  printf 'Use the plugin? [Y/n] '
   read -r answer || die "Cancelled, nothing written."
-  case "$answer" in [Yy]|[Yy][Ee][Ss]) plugin=yes ;; esac
+  case "$answer" in [Nn]|[Nn][Oo]) ;; *) plugin=yes ;; esac
 }
 
 ask_changes() {
@@ -181,6 +198,17 @@ E
       echo "  cidr: []"
     fi
   } > "$allowlist"
+}
+
+# Adds an address to an allowlist that's already there, if it still looks like the one above.
+add_to_allowlist() {
+  new=$(awk -v address="$1" '
+    BEGIN { list = "ip"; if (address ~ /:/) { list = "cidr"; address = address "/64" } }
+    $0 == "  " list ": []" && !done { print "  " list ":"; print "    - \"" address "\""; done = 1; next }
+    after && /^    - / && !done { print "    - \"" address "\""; done = 1 }
+    { print; after = ($0 == "  " list ":") }
+    END { exit !done }' "$allowlist") || return 1
+  printf '%s\n' "$new" > "$allowlist"
 }
 
 random_key() { head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
@@ -230,6 +258,25 @@ machine's private address, then run: ./setup.sh --plugin"
     *,plugin,*) ;;
     *) set_setting COMPOSE_PROFILES "${profiles:+$profiles,}plugin" ;;
   esac
+}
+
+# Blocking stays as it is.
+remove_plugin() {
+  docker compose --profile plugin rm -sf helper
+  set_setting COMPOSE_PROFILES "$(echo ",$(setting COMPOSE_PROFILES)," | sed 's/,plugin,/,/; s/^,*//; s/,*$//')"
+  set_setting PLUGIN_KEY ""
+  set_setting PLUGIN_CHANGES ""
+}
+
+# This machine's address that the proxy can reach, in $own.
+find_own_address() {
+  own=
+  [ "$need_env" = yes ] || own=$(setting LAPI_ADDRESS)
+  case "$own" in ''|127.*|localhost) ;; *) return 0 ;; esac
+  own=$(ip -4 route get "$proxy" 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n 1)
+  [ "$own" != "$proxy" ] || die "$proxy is this machine itself. To block here: ./setup.sh --block"
+  private_ipv4 "$own" || die "Couldn't find out which private address this machine has for $proxy. If you know it, set
+LAPI_ADDRESS in .env to it, then run this again."
 }
 
 bouncer_runs() {
@@ -314,13 +361,61 @@ wait_for_log() {
   done
 }
 
+# Lets the proxy get the bans, and shows what to run there.
+connect_proxy() {
+  name=proxy-$proxy
+  port=$(setting LAPI_PORT)
+  # Made from this machine's own key, so that it's the same each time.
+  proxy_key=$(printf '%s proxy %s' "$(setting BOUNCER_KEY)" "$proxy" | sha256sum | cut -c 1-64)
+  crowdsec cscli bouncers delete "$name" --ignore-missing >/dev/null 2>&1 || true
+  crowdsec cscli bouncers add "$name" --key "$proxy_key" >/dev/null ||
+    die "Couldn't add the proxy to CrowdSec, see above."
+  # The same made-up line as in check.sh.
+  try_line="time=$(date -u +%Y-%m-%dT%H:%M:%S.000Z) level=INFO msg=\"apiv2 request\" component=apiv2"
+  try_line="$try_line request_id=0 api_major=2 operation_id=login method=POST path_pattern=/api/v2/auth/login"
+  try_line="$try_line status=401 status_class=4xx error_code=none auth_class=public duration_ms=1 body_bytes=1"
+  if ! never_banned "$try_line client_ip=$proxy"; then
+    # A ban on the proxy would cut off everyone who comes through it.
+    if add_to_allowlist "$proxy"; then
+      docker compose restart crowdsec
+      wait_for_crowdsec
+    else
+      echo "So that the proxy itself is never banned, add $proxy to $allowlist, then run:"
+      echo "  docker compose restart crowdsec"
+    fi
+  fi
+  cat <<E
+
+Now run this on the proxy, $proxy. It needs Linux and Docker there. Treat it like a
+password, because there's a key in it.
+
+docker rm -f crowdsec-for-silo-proxy crowdsec-for-silo-proxy-bouncer-1 2>/dev/null
+docker run -d --name crowdsec-for-silo-proxy --restart unless-stopped --network host \\
+  --cap-drop ALL --cap-add NET_ADMIN --cap-add NET_RAW \\
+  -e LAPI_ADDRESS=$own -e LAPI_PORT=${port:-8081} -e BOUNCER_KEY=$proxy_key \\
+  $(sed -n 's/^ *image: \(.*-bouncer:.*\)/\1/p' docker-compose.yml)
+
+E
+  while [ "$ask" = yes ]; do
+    printf 'Press Enter when you have done that, or type s to skip: '
+    read -r answer || { echo; return 0; }
+    case "$answer" in [Ss]|[Ss][Kk][Ii][Pp]) return 0 ;; esac
+    if wait_for_check "OK    Bouncer '$name'" 15; then
+      echo "The proxy is connected. It blocks everyone who gets banned."
+      return 0
+    fi
+    cat <<E
+The proxy hasn't asked for the bans yet. It has to be able to reach $own on port ${port:-8081}.
+On the proxy, this shows what's wrong: docker logs crowdsec-for-silo-proxy
+E
+  done
+}
+
 # Waits for a real failed sign-in and puts its log line in $line. Empty if skipped.
 try_sign_in() {
   wait_for_log
-  cat <<'E'
-
-Now try it: open Silo the way you usually do, and sign in once with a wrong password.
-E
+  if [ -n "$proxy" ]; then where="at the address that goes through the proxy"; else where="the way you usually do"; fi
+  printf '\nNow try it: open Silo %s, and sign in once with a wrong password.\n' "$where"
   since=$(date +%s)
   while :; do
     line=
@@ -352,17 +447,30 @@ E
 offer_allow() {
   address=$(client_address "$line")
   valid_address "$address" || return 0
+  if [ "$address" = "$proxy" ]; then
+    cat <<E
+
+Silo saw the proxy's address, $proxy, instead of yours. Until that's fixed, guessing
+through the proxy isn't detected. In Silo's settings, add the proxy to the trusted proxies.
+Then run this again.
+E
+    return 0
+  fi
   printf '\nIt works. The wrong password came from %s.\n' "$address"
   if never_banned "$line"; then
     echo "That address is never banned, so you can't lock yourself out from there."
   elif ! yes_no "Is that your own address?"; then
     cat <<'E'
 Then someone else tried to sign in, or Silo sees a proxy's address instead of yours. For a
-proxy, look at "Block at a reverse proxy" in the README before you turn on blocking.
+proxy, read docs/proxy.md before you turn on blocking.
 E
   elif [ "$need_allowlist" = yes ]; then
     allow="$allow $address"
     apply_allow
+    echo "It will never be banned."
+  elif add_to_allowlist "$address"; then
+    docker compose restart crowdsec
+    wait_for_crowdsec
     echo "It will never be banned."
   else
     echo "So that it's never banned, add it to $allowlist, then run:"
@@ -381,7 +489,8 @@ ask_block() {
 
 Blocking stops an address at this machine's firewall after too many wrong passwords. It
 can't do that for people who come through a reverse proxy on another machine, or a tunnel
-such as Cloudflare Tunnel. If that's everyone, say no. The README has the steps for a proxy.
+such as Cloudflare Tunnel. If that's everyone, say no. For a proxy, there's
+./setup.sh --proxy ADDRESS, explained in docs/proxy.md.
 E
   if yes_no "Turn on blocking?"; then block=yes; fi
 }
@@ -426,7 +535,7 @@ blocking containers. If you changed HELPER_ADDRESS in .env yourself, check that 
   code="$url#$(setting PLUGIN_KEY)"
 }
 
-container= allow= ask=yes block=no plugin=no changes= sharing= line= code= new_code=no
+container= allow= ask=yes block=no plugin=no no_plugin=no changes= proxy= own= sharing= line= code= new_code=no
 [ -t 0 ] || ask=no
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -441,6 +550,10 @@ while [ $# -gt 0 ]; do
     --changes)
       case "${2-}" in yes|no) ;; *) die "--changes needs yes or no" ;; esac
       changes=$2 plugin=yes; shift 2 ;;
+    --no-plugin) no_plugin=yes; shift ;;
+    --proxy)
+      private_ipv4 "${2-}" || die "--proxy needs the proxy's private IPv4 address, such as 192.168.1.20, not '${2-}'"
+      proxy=$2; shift 2 ;;
     --no-sharing) sharing=no; shift ;;
     --no-input) ask=no; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -450,6 +563,15 @@ done
 
 docker compose version >/dev/null 2>&1 ||
   die "This needs Docker with the Compose plugin: https://docs.docker.com/compose/install/linux/"
+
+if [ "$no_plugin" = yes ]; then
+  [ "$plugin" = no ] || die "--no-plugin doesn't go together with --plugin or --changes"
+  [ -e .env ] || die "This isn't set up yet, so there's nothing to remove."
+  remove_plugin
+  prepare_switch
+  printf "\nDone. If the plugin is still in Silo, uninstall it there too.\n\nChecking everything:\n"
+  exec ./check.sh </dev/null
+fi
 
 need_env=yes need_allowlist=yes try=$ask
 [ -e .env ] && { need_env=no; echo ".env already exists, leaving it alone"; }
@@ -468,6 +590,8 @@ silo_state=$(docker inspect --type container --format '{{.State.Status}}' "$silo
 [ "$silo_state" = running ] ||
   die "The Silo container '$silo' is $silo_state, not running. Start it, then run this again."
 
+[ -z "$proxy" ] || find_own_address
+
 # Ask this before writing anything, so that cancelling leaves nothing half done.
 if [ "$need_env" = yes ] && [ "$ask" = yes ]; then
   [ -n "$sharing" ] || ask_sharing
@@ -478,20 +602,23 @@ if [ "$plugin" = yes ] && [ "$ask" = yes ] && [ -z "$changes" ]; then
   [ -n "$changes" ] || ask_changes
 fi
 : "${sharing:=yes}"
+[ -z "$proxy" ] || allow="$allow $proxy" # only matters for a new allowlist
 [ "$need_allowlist" = yes ] && { write_allowlist; echo "Wrote $allowlist"; }
 [ "$need_env" = yes ] && { write_env; echo "Wrote .env"; }
 
 [ "$plugin" = yes ] && prepare_plugin
+if [ -n "$proxy" ] && [ "$(setting LAPI_ADDRESS)" != "$own" ]; then set_setting LAPI_ADDRESS "$own"; fi
 start_crowdsec
+[ -z "$proxy" ] || connect_proxy
 if [ "$try" = yes ]; then
   try_sign_in
   if [ -n "$line" ]; then
     offer_allow
-  elif [ "$need_allowlist" = yes ] && [ -z "$allow" ]; then
+  elif [ "$need_allowlist" = yes ] && [ "${allow# }" = "$proxy" ]; then
     ask_allow
-    [ -z "$allow" ] || apply_allow
+    [ -z "$allow" ] || { allow="$allow $proxy"; apply_allow; }
   fi
-  [ "$block" = yes ] || blocking_is_on || ask_block
+  [ "$block" = yes ] || [ -n "$proxy" ] || blocking_is_on || ask_block
 fi
 [ "$block" = yes ] && turn_on_blocking
 [ "$plugin" = yes ] && { prepare_switch; connect_plugin; }
@@ -501,11 +628,25 @@ result=0
 ./check.sh </dev/null || result=$?
 if [ -n "$code" ]; then
   if [ "$new_code" = yes ]; then
-    printf "\nPaste this connection code into the plugin's settings in Silo. Treat it like a password.\n"
+    printf '\nThe last part is in Silo:\n'
   else
-    printf "\nThe connection code for the plugin is the same as before. If the plugin already has it,\nyou're done. Treat it like a password.\n"
+    printf "\nThe plugin's connection code is the same as before. If the plugin already has it, you're\ndone. Otherwise, in Silo:\n"
   fi
-  printf '\n  %s\n\nThe README has the steps, under "See it inside Silo".\n' "$code"
+  cat <<E
+
+1. In the admin area, open Plugins, then Catalog. Under "Repositories", choose "Add
+   repository". The name is crowdsec-for-silo, and the address is:
+
+  https://github.com/jimmy-1990/crowdsec-for-silo/releases/latest/download/catalog.json
+
+2. Under "Other sources", install "CrowdSec status" and open it.
+3. Paste this connection code, choose "Check connection", then save. Treat the code like a
+   password.
+
+  $code
+
+The page is then in the admin menu, under "Plugin apps".
+E
   if [ "$(setting PLUGIN_CHANGES)" = yes ]; then
     echo "Silo's admins can make changes there. To turn that off: ./setup.sh --changes no"
   else

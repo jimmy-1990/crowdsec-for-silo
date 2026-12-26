@@ -147,7 +147,7 @@ check_addresses() {
     '{{range .NetworkSettings.Networks}}{{.Gateway}} {{.IPv6Gateway}} {{end}}' "$silo"); do
     if docker logs --since "$since" "$silo" 2>&1 | grep '/auth/login' |
       grep -qE "client_ip(=|\": *\")$(printf '%s' "$gateway" | sed 's/\./\\./g')(\"| |\$)"; then
-      warn "Some sign-ins in the last $since show Docker's own address ($gateway) instead of the visitor's. Unless that was someone on this machine, guessing that way isn't detected. See 'Real addresses' in the README."
+      warn "Some sign-ins in the last $since show Docker's own address ($gateway) instead of the visitor's. Unless that was someone on this machine, guessing that way isn't detected. See docs/details.md#real-addresses"
       return
     fi
   done
@@ -158,7 +158,7 @@ check_addresses() {
     '{{range .NetworkSettings.Networks}}{{.NetworkID}} {{end}}' "$silo"); do
     [ "$(docker network inspect --format '{{.EnableIPv6}}' "$network")" != true ] || return 0
   done
-  note "Silo's Docker network has no IPv6, so it can't see the real address of anyone who connects directly over IPv6. See 'Real addresses' in the README"
+  note "Silo's Docker network has no IPv6, so it can't see the real address of anyone who connects directly over IPv6. See docs/details.md#real-addresses"
 }
 
 # Would CrowdSec ignore failed sign-ins from this address? Raises no alerts.
@@ -182,13 +182,13 @@ check_proxies() {
     [ -n "$name" ] || continue
     if ! recent "$pulled"; then
       [ "$pulled" = - ] && when="has never connected" || when="stopped asking for bans at $pulled"
-      fail "Bouncer '$name' $when, so nothing is blocked there. On that machine, look at: docker compose logs bouncer. If you don't use it any more: docker compose exec crowdsec cscli bouncers delete '$name'"
+      fail "Bouncer '$name' $when, so nothing is blocked there. On that machine, look at: docker logs crowdsec-for-silo-proxy. If you don't use it any more: docker compose exec crowdsec cscli bouncers delete '$name'"
       continue
     fi
     ok "Bouncer '$name' at $address is getting bans from CrowdSec"
     proxy_ok=yes
     never_banned "$address" ||
-      warn "The proxy's address, $address, could get banned, which would cut off everyone who comes through it. Add it to crowdsec/parsers/silo-allowlist.yaml, then: docker compose restart crowdsec"
+      warn "The proxy's address, $address, could get banned, which would cut off everyone who comes through it. To prevent that: ./setup.sh --proxy $address"
   done <<E
 $proxies
 E
