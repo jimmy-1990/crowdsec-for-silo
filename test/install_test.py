@@ -378,7 +378,7 @@ class Install(unittest.TestCase):
         self.host("cd bouncer && cp .env.example .env && chmod 600 .env &&"
                   f"sed -i -e 's|^LAPI_ADDRESS=.*|LAPI_ADDRESS={LINK_SILO}|'"
                   f" -e 's|^BOUNCER_KEY=.*|BOUNCER_KEY={key}|' .env &&"
-                  "docker compose up -d --build", PROXY)
+                  "docker compose up -d", PROXY)
         self.wait(lambda: f"OK    Bouncer 'proxy' at {LINK_PROXY}" in self.check())
 
         warning = f"WARN  The proxy's address, {LINK_PROXY}, could get banned"

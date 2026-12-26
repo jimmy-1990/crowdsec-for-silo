@@ -387,9 +387,9 @@ E
 }
 
 turn_on_blocking() {
-  echo "Turning on blocking. The first time, this can take a few minutes."
+  echo "Turning on blocking. The first time, it has to be downloaded."
   switch_blocking on
-  docker compose --profile enforce up -d --build ||
+  docker compose --profile enforce up -d ||
     die "Couldn't turn on blocking, see above. CrowdSec is running, but it only detects."
   wait_for_check "OK    Blocking is on" 20 || true # the check at the end says what's wrong
 }
@@ -400,7 +400,7 @@ prepare_switch() {
     if bouncer_runs; then return; fi
     echo "Getting blocking ready, so that it can be turned on in Silo. It stays off for now."
     switch_blocking off
-    docker compose --profile enforce up -d --build ||
+    docker compose --profile enforce up -d ||
       die "Couldn't start the bouncer, see above. Everything else is running."
   elif bouncer_runs && switched_off; then
     docker compose --profile enforce rm -sf bouncer

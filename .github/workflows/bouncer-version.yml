@@ -1,0 +1,35 @@
+name: bouncer version
+
+# Opens an issue when CrowdSec releases a new firewall bouncer. Dependabot can't see that,
+# because bouncer/Dockerfile downloads it by version and checksum.
+on:
+  schedule:
+    - cron: '23 14 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  look:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      UPSTREAM: crowdsecurity/cs-firewall-bouncer
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          ours=$(sed -n 's/^ARG VERSION=//p' bouncer/Dockerfile)
+          newest=$(gh release view -R "$UPSTREAM" --json tagName -q .tagName)
+          echo "ours: $ours, newest: $newest"
+          [ "$ours" != "$newest" ] || exit 0
+          title="Update CrowdSec's firewall bouncer to $newest"
+          # Also closed ones, so that it asks only once for each version.
+          known=$(gh issue list --state all --limit 1000 --json title -q '.[].title')
+          if printf '%s\n' "$known" | grep -qxF "$title"; then exit 0; fi
+          gh issue create --title "$title" --label dependencies --body "This uses $ours. What changed: https://github.com/$UPSTREAM/releases
+
+          To update: \`.github/bouncer.sh update $newest\`, then run the tests."

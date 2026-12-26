@@ -36,7 +36,7 @@ docker compose up -d --build
 docker compose restart crowdsec # it only reads its rules when it starts
 case "$state" in
   ''|created|exited) ;;
-  *) docker compose --profile enforce up -d --build ;;
+  *) docker compose --profile enforce up -d ;;
 esac
 
 echo "Waiting for CrowdSec..."
