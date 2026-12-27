@@ -5,6 +5,7 @@
 - **Your own blocklists**: add a link to a list of addresses in the Silo plugin, and everyone on it is
   blocked. Ranges work too, and the list is downloaded again every day.
 - **Is this address blocked?** The plugin now tells you, and why.
+- **Fixed**: a change right after saving the limits could fail with "CrowdSec isn't answering".
 
 To get it, run `./update.sh`. The plugin updates itself within a day. If blocking can't be switched in the
 plugin yet, also run `./setup.sh --changes yes`.
