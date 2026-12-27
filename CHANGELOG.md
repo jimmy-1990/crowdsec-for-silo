@@ -1,14 +1,17 @@
 # Changelog
 
-## Unreleased
+## v0.6.0
 
 - **Your own blocklists**: add a link to a list of addresses in the Silo plugin, and everyone on it is
-  blocked. Ranges work too, and the list is downloaded again every day.
+  blocked. Ranges work too, and the list is downloaded again every day. This only works at the firewall
+  of Silo's own machine, not at a reverse proxy on another one, and for up to 500,000 entries. See
+  [docs/details.md](docs/details.md#blocklists).
 - **Is this address blocked?** The plugin now tells you, and why.
-- **Fixed**: a change right after saving the limits could fail with "CrowdSec isn't answering".
+- **Fixed**: a change right after saving new limits could still fail with "CrowdSec isn't answering".
+  v0.5.0 only fixed that in part.
 
-To get it, run `./update.sh`. The plugin updates itself within a day. If blocking can't be switched in the
-plugin yet, also run `./setup.sh --changes yes`.
+To get it, run `./update.sh`. The plugin updates itself within a day, and the connection code stays the
+same. If the plugin can't turn blocking on and off yet, also run `./setup.sh --changes yes`.
 
 ## v0.5.0
 
