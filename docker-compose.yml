@@ -47,7 +47,7 @@ services:
 
   bouncer:
     profiles: [enforce]
-    image: ghcr.io/jimmy-1990/crowdsec-for-silo-bouncer:v0.0.38-2032fb0e894e
+    image: ghcr.io/jimmy-1990/crowdsec-for-silo-bouncer:v0.0.38-6d6679012ffa
     build: ./bouncer # only if that can't be downloaded
     restart: unless-stopped
     depends_on: [crowdsec]
@@ -60,12 +60,13 @@ services:
       LAPI_PORT: ${LAPI_PORT:-8081}
     volumes:
       - settings:/settings
+      - /sys/fs/cgroup:/groups:ro # the names of this machine's services, see bouncer/ports.sh
 
   # Answers the Silo plugin, and makes the changes it asks for if PLUGIN_CHANGES is yes.
   # It has no access to Docker or to the firewall.
   helper:
     profiles: [plugin]
-    image: ghcr.io/jimmy-1990/crowdsec-for-silo-helper:v1.8.3-1ee4974cec37
+    image: ghcr.io/jimmy-1990/crowdsec-for-silo-helper:v1.8.3-950e4563b0a9
     build: ./helper # only if that can't be downloaded
     restart: unless-stopped
     init: true

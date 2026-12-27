@@ -44,6 +44,10 @@ type status struct {
 	Lists []blocklist `json:"lists"`
 	// Whether the bouncer on this machine blocks them, as they are now.
 	ListsBlocked bool `json:"lists_blocked"`
+	// Helpers before v0.7.0 don't know which ports are open.
+	CanPorts bool `json:"can_ports"`
+	// Null if the bouncer on this machine isn't running.
+	Ports []port `json:"ports"`
 }
 
 func newHandler(key string, changes bool, getStatus func(context.Context) (*status, error), makeChange func(context.Context, change) error, find func(context.Context, string) (*visitor, error), lookup func(context.Context, string) (*found, error)) http.Handler {

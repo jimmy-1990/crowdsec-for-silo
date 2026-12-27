@@ -57,6 +57,21 @@ type overview struct {
 	CanList    bool // missing if the helper is from v0.5.0 or older
 	// Whether this machine blocks the lists as they are now.
 	ListsBlocked bool
+
+	CanPorts   bool   // missing if the helper is from v0.6.0 or older
+	KnowsPorts bool   // needs the bouncer on this machine
+	Open       []port // to other machines
+	Inside     []port // only to this machine or its containers
+}
+
+// port is one that something on Silo's machine listens on. See helper/ports.go.
+type port struct {
+	Protocol  string   `json:"protocol"`
+	Port      int      `json:"port"`
+	By        string   `json:"by"`
+	Container bool     `json:"container"`
+	Reach     string   `json:"reach"`     // others, containers or machine
+	Addresses []string `json:"addresses"` // none if it's open at all of them
 }
 
 // limits is what leads to a ban, and how long it lasts.
@@ -138,6 +153,8 @@ type helperStatus struct {
 	CanFind      bool        `json:"can_find"`
 	Lists        []blocklist `json:"lists"`
 	ListsBlocked bool        `json:"lists_blocked"`
+	CanPorts     bool        `json:"can_ports"`
+	Ports        []port      `json:"ports"`
 }
 
 // askHelper returns the HTTP status and the answer.
@@ -175,6 +192,14 @@ func (s settings) overview(ctx context.Context) (overview, error) {
 		Never:  h.Never, NeverProblem: h.NeverProblem, CanChange: h.Changes, OldHelper: h.Never == nil,
 		Limits: h.Limits, Blocking: h.Blocking, CanFind: h.CanFind,
 		Blocklists: h.Lists, CanList: h.Lists != nil, ListsBlocked: h.ListsBlocked,
+		CanPorts: h.CanPorts, KnowsPorts: h.Ports != nil,
+	}
+	for _, p := range h.Ports {
+		if p.Reach == "others" {
+			o.Open = append(o.Open, p)
+		} else {
+			o.Inside = append(o.Inside, p)
+		}
 	}
 	for _, b := range h.Bouncers {
 		o.Blocks = o.Blocks || b.Connected

@@ -329,6 +329,14 @@ except urllib.error.HTTPError as e:
             self.wait(lambda: not self.reaches("198.18.79.32"))
             self.assertTrue(self.plugin_change(output, action="unban", address="198.18.79.32"))
             self.wait(lambda: self.reaches("198.18.79.32"))
+        with self.subTest("open ports"):
+            self.wait(lambda: self.plugin_status(output)["ports"])
+            ports = {(p["port"], p["protocol"]): p for p in self.plugin_status(output)["ports"]}
+            silo, direct, helper = ports[8090, "tcp"], ports[8092, "tcp"], ports[8082, "tcp"]
+            self.assertEqual((silo["by"], silo["container"], silo["reach"], silo["addresses"]),
+                             ("silo-stack-silo-1", True, "others", None))
+            self.assertEqual((direct["container"], direct["reach"]), (True, "others"))  # in the host's network
+            self.assertEqual((helper["by"], helper["reach"]), ("crowdsec-for-silo-helper-1", "containers"))
         with self.subTest("the never-ban list works right away, and lifts a ban"):
             self.assertTrue(self.plugin_change(output, action="allow", address="198.18.79.33"))
             self.guess("198.18.79.33")

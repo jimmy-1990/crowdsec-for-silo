@@ -281,6 +281,32 @@ func TestBlocklists(t *testing.T) {
 }
 
 // Another website can send a form, but doesn't know the token.
+func TestPorts(t *testing.T) {
+	show := func(ports string, changes bool) string {
+		return helperPage(t, 200, strings.Replace(fmt.Sprintf(editable, "", changes), `"lists":[]`, `"lists":[],"can_ports":true,"ports":`+ports, 1))
+	}
+	full := show(`[
+		{"protocol":"tcp","port":22,"by":"ssh","container":false,"reach":"others","addresses":["192.0.2.5","2001:db8::5"]},
+		{"protocol":"tcp","port":8090,"by":"silo<b>","container":true,"reach":"others","addresses":null},
+		{"protocol":"udp","port":9000,"by":"","container":false,"reach":"others","addresses":null},
+		{"protocol":"tcp","port":8082,"by":"helper","container":true,"reach":"containers","addresses":["172.17.0.1"]},
+		{"protocol":"udp","port":53,"by":"dns","container":false,"reach":"machine","addresses":["127.0.0.53"]}]`, false)
+	mustContain(t, full, "<td><span class=\"port\">22/tcp</span> <span class=\"note\">only at 192.0.2.5, 2001:db8::5</span></td><td>ssh</td>",
+		"<td><span class=\"port\">8090/tcp</span></td><td>silo&lt;b&gt; <span class=\"note\">(container)</span></td>", "<td><span class=\"port\">9000/udp</span></td><td>Unknown</td>",
+		"2 more that other machines can't reach", "<td><span class=\"port\">8082/tcp</span></td>", "<td>Containers on this machine</td>", "<td>Only this machine</td>",
+		"can't see what your router")
+	inside := show(`[{"protocol":"udp","port":53,"by":"dns","container":false,"reach":"machine","addresses":["127.0.0.53"]}]`, true)
+	mustContain(t, inside, "No port is open to other machines", "1 more that")
+	if page := show("[]", true); strings.Contains(page, "more that") {
+		t.Errorf("no ports:\n%s", page)
+	}
+	mustContain(t, show("null", true), "Not known yet")
+	mustContain(t, show("null", false), "To see which ports are open on this machine, run <code>./setup.sh --changes yes</code>")
+	if old := helperPage(t, 200, fmt.Sprintf(editable, "", true)); strings.Contains(old, "Open ports") { // v0.6.0's helper
+		t.Error("shows ports that the helper doesn't know")
+	}
+}
+
 func TestForgedChange(t *testing.T) {
 	s, got := changeable(t, 204, "")
 	from, err := parseCode(*s.code.Load())
