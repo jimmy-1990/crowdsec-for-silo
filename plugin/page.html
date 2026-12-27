@@ -16,6 +16,9 @@
   .status { margin: .5rem 0; padding: .75rem 1rem; border-left: 4px solid #6b7280; border-radius: 4px; background: #1c1c20; overflow-wrap: anywhere; }
   .good { border-color: #4ade80; }
   .bad { border-color: #f87171; }
+  .warn { border-color: #fbbf24; }
+  .step { margin-top: .5rem; }
+  .command { display: block; margin-top: .25rem; padding: .5rem .75rem; user-select: all; }
   .scroll { overflow-x: auto; }
   table { width: 100%; border-collapse: collapse; }
   th, td { padding: .5rem .75rem .5rem 0; border-bottom: 1px solid #34343b; text-align: left; vertical-align: top; }
@@ -97,6 +100,16 @@
   <p class="status bad">{{.Problem}}.</p>
   <p class="note">Guessing may still be detected and blocked. This page just can't tell.</p>
 {{- else}}
+{{- range .Troubles}}
+  <div class="status {{.Class}}">{{.Text}}
+{{- range .Steps}}
+    <div class="step">{{.Text}}{{if .Link}} <a href="{{.Link}}" target="_blank" rel="noopener noreferrer">{{if .Command}}Report it{{else}}How to do that{{end}}</a>{{end}}{{if .Command}} <code class="command">{{.Command}}</code>{{end}}</div>
+{{- end}}
+  </div>
+{{- end}}
+{{- if .Troubles}}
+  <p class="note">This page checks again every minute. What you've fixed then goes away.</p>
+{{- end}}
 {{- range .Checks}}
   <p class="status {{.Class}}">{{.Text}}</p>
 {{- end}}

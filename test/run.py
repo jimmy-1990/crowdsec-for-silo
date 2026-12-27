@@ -43,11 +43,11 @@ def make_allowlist(folder):
                    env={**os.environ, "PATH": f"{folder}/bin:{os.environ['PATH']}"})
 
 
-def start(folder):
+def start(folder, *options):
     compose = (ROOT / "docker-compose.yml").read_text()
     image = re.search(r"image: (crowdsecurity/crowdsec:\S+)", compose).group(1)
     parsers = re.search(r'PARSERS: "(.+)"', compose).group(1)
-    mounts = re.findall(r"- \./(crowdsec/(?:parsers/|scenarios:|start\.sh:)\S+)", compose)
+    mounts = re.findall(r"- \./(crowdsec/(?:parsers/|scenarios:|start\.sh:|problems\.sh:)\S+)", compose)
     allowlist = re.search(r"source: \./(\S+)\n\s+target: (\S+)", compose)
     if len(mounts) < 3 or not allowlist:
         raise RuntimeError("no rule files found in docker-compose.yml")
@@ -60,7 +60,7 @@ def start(folder):
         args += ["-v", f"{ROOT}/{mount}"]
     args += ["-v", f"{folder / allowlist.group(1)}:{allowlist.group(2)}:ro"]
     print(image, flush=True)
-    return docker("run", "-d", *args, image, "/silo/start.sh").strip()
+    return docker("run", "-d", *options, *args, image, "/silo/start.sh").strip()
 
 
 def wait_ready(container):

@@ -39,6 +39,7 @@ type crowdsec struct {
 
 	mu   sync.Mutex
 	last *reading
+	asks []time.Time // when the plugin's page was opened, see asked
 }
 
 // reading says how far CrowdSec is with Silo's log. The counts start over when it restarts.
@@ -72,6 +73,7 @@ type ban struct {
 func (c *crowdsec) status(ctx context.Context) (*status, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	c.asked(time.Now())
 	var s status
 	var errs [5]error
 	var wg sync.WaitGroup
@@ -90,27 +92,34 @@ func (c *crowdsec) status(ctx context.Context) (*status, error) {
 	s.Limits, s.Blocking, s.Sharing = c.limits(), c.blocking(), c.sharing()
 	s.Lists, s.ListsBlocked = c.blocklists.list(), c.blocklists.blocked()
 	s.CanPorts, s.Ports = true, c.ports()
+	s.Problems, s.Checked = c.problems(&s)
 	return &s, errors.Join(errs[:]...)
 }
 
 // do runs cscli. It never goes through a shell.
 func (c *crowdsec) do(ctx context.Context, args ...string) error {
-	_, err := c.call(ctx, args...)
+	_, err := c.call(ctx, reloading, args...)
 	return err
 }
 
-// call runs cscli. While CrowdSec reloads, it takes no connections, or rejects every login for
-// a moment. Nothing was done then, so it's safe to try again. Without a connection, cscli would
-// wait for many seconds before it tries again by itself, so that doesn't get the chance.
-func (c *crowdsec) call(ctx context.Context, args ...string) ([]byte, error) {
+// What cscli says while CrowdSec reloads. Nothing was done then, so it's safe to try again.
+var reloading = []string{noConnection, "incorrect Username or Password", "sql: database is closed"}
+
+// A connection that broke off, for any reason, may have changed something. So this only goes for
+// questions.
+var reloadingOrCut = append(slices.Clone(reloading), "while performing request")
+
+// call runs cscli, and tries again if it says one of these things. Without a connection, cscli
+// would wait for many seconds before it tries again by itself, so that doesn't get the chance.
+func (c *crowdsec) call(ctx context.Context, again []string, args ...string) ([]byte, error) {
 	for until := time.Now().Add(reloadTime); ; {
 		try, stop := context.WithCancel(ctx)
 		cmd := exec.CommandContext(try, c.cscli[0], append(slices.Clone(c.cscli[1:]), args...)...)
-		cmd.Stderr = &problems{stop: stop}
+		cmd.Stderr = &complaints{stop: stop, on: again}
 		out, err := output(cmd)
 		stop()
 		if err == nil || time.Now().After(until) ||
-			!strings.Contains(err.Error(), "incorrect Username or Password") && !strings.Contains(err.Error(), noConnection) {
+			!slices.ContainsFunc(again, func(text string) bool { return strings.Contains(err.Error(), text) }) {
 			return out, err
 		}
 		select {
@@ -123,7 +132,7 @@ func (c *crowdsec) call(ctx context.Context, args ...string) ([]byte, error) {
 
 // run asks cscli for JSON.
 func (c *crowdsec) run(ctx context.Context, into any, args ...string) error {
-	out, err := c.call(ctx, append(slices.Clone(args), "-o", "json")...)
+	out, err := c.call(ctx, reloadingOrCut, append(slices.Clone(args), "-o", "json")...)
 	if err != nil {
 		return err
 	}
@@ -135,25 +144,26 @@ func (c *crowdsec) run(ctx context.Context, into any, args ...string) error {
 
 const noConnection = "connection refused"
 
-// problems keeps what a program says went wrong, and stops it if it can't connect.
-type problems struct {
+// complaints keeps what a program says went wrong, and stops it if it can't connect.
+type complaints struct {
 	text bytes.Buffer
 	stop func()
+	on   []string // what it says then
 }
 
-func (p *problems) Write(text []byte) (int, error) {
+func (p *complaints) Write(text []byte) (int, error) {
 	n, err := p.text.Write(text)
-	if p.stop != nil && bytes.Contains(p.text.Bytes(), []byte(noConnection)) {
+	if p.stop != nil && slices.ContainsFunc(p.on, func(text string) bool { return bytes.Contains(p.text.Bytes(), []byte(text)) }) {
 		p.stop()
 	}
 	return n, err
 }
 
-func (p *problems) String() string { return p.text.String() }
+func (p *complaints) String() string { return p.text.String() }
 
 func output(cmd *exec.Cmd) ([]byte, error) {
 	if cmd.Stderr == nil {
-		cmd.Stderr = &problems{}
+		cmd.Stderr = &complaints{}
 	}
 	cmd.WaitDelay = time.Second
 	out, err := cmd.Output()

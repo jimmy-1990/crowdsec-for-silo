@@ -74,6 +74,9 @@ func TestAgainstCrowdSec(t *testing.T) {
 	if err := os.WriteFile(log, []byte(siloLog), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(logs, "_ping"), []byte("OK"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	const containers = `[{"Id":"5a", "Names":["/web"], "Labels":{"secret":"x"}, "Ports":[{"IP":"0.0.0.0","PrivatePort":80,"PublicPort":8000,"Type":"tcp"},{"PrivatePort":81,"Type":"tcp"}]}]`
 	if err := os.WriteFile(filepath.Join(logs, "containers/json"), []byte(containers), 0o644); err != nil {
 		t.Fatal(err)
@@ -95,7 +98,7 @@ func TestAgainstCrowdSec(t *testing.T) {
 	// Without its address, the name would lead to the real one whenever this doesn't run.
 	centralIP := docker(t, "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", central)
 	id := docker(t, "run", "-d", "--add-host", "api.crowdsec.net:"+centralIP, "-v", certs+"/cert.pem:/etc/ssl/certs/central.pem:ro", "-e", "SILO_CONTAINER=silo", "-v", "/etc/crowdsec", "-v", "/var/lib/crowdsec/data", "-v", "/settings",
-		"-v", here+"/crowdsec/start.sh:/silo/start.sh:ro", "-v", here+"/crowdsec/scenarios:/silo/scenarios:ro", "--entrypoint", "sh", "-p", "127.0.0.1::8080",
+		"-v", here+"/crowdsec/start.sh:/silo/start.sh:ro", "-v", here+"/crowdsec/problems.sh:/silo/problems.sh:ro", "-v", here+"/crowdsec/scenarios:/silo/scenarios:ro", "--entrypoint", "sh", "-p", "127.0.0.1::8080",
 		"--network", network, "--network-alias", "crowdsec", "-e", "DISABLE_ONLINE_API=true",
 		"-e", "BOUNCER_KEY_plugin="+testKey, crowdsecImage(t), "/silo/start.sh")
 	t.Cleanup(func() { docker(t, "rm", "-fv", id) })
@@ -180,7 +183,13 @@ func TestAgainstCrowdSec(t *testing.T) {
 	helper := docker(t, "run", "-d", "--volumes-from", id, "--network", network, "-p", "127.0.0.1::8080", "--init",
 		"--read-only", "--tmpfs", "/tmp", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
 		"-v", parsers+":/parsers:ro", "-e", "PLUGIN_KEY="+helperKey, "-e", "PLUGIN_CHANGES=yes", image)
-	t.Cleanup(func() { docker(t, "rm", "-f", helper) })
+	t.Cleanup(func() {
+		if t.Failed() {
+			logs, _ := exec.Command("docker", "logs", "-t", helper).CombinedOutput()
+			t.Logf("the helper's log:\n%s", logs)
+		}
+		docker(t, "rm", "-f", helper)
+	})
 	address = "http://" + docker(t, "port", helper, "8080/tcp")
 	for deadline := time.Now().Add(time.Minute); !check(helperKey).GetOk(); time.Sleep(time.Second) {
 		if time.Now().After(deadline) {
@@ -193,7 +202,7 @@ func TestAgainstCrowdSec(t *testing.T) {
 	if _, err := host.Runtime().Configure(t.Context(), &pluginv1.ConfigureRequest{Config: config(t, address+"#"+helperKey)}); err != nil {
 		t.Fatal(err)
 	}
-	mustContain(t, show(), "Nobody is banned right now", "hasn&#39;t read anything", "Blocking is off on this machine",
+	mustContain(t, show(), "Nobody is banned right now", "Blocking is off on this machine",
 		"plugin (172.")
 	cscli("decisions", "add", "--ip", "203.0.113.10", "--reason", "local/silo-bf", "--duration", "90m30s")
 	mustContain(t, show(), "Banned now: 1", "<td>203.0.113.10</td><td>Password guessing", "<td>1 h 30 min</td>",
@@ -326,6 +335,10 @@ func TestAgainstCrowdSec(t *testing.T) {
 			}
 		}
 	}
+	// Docker's stand-in doesn't know Silo's container, and this CrowdSec doesn't have the parsers.
+	until("no problems found", func() bool { return strings.Contains(show(), "should watch the container silo,") })
+	mustContain(t, show(), "In a test with made-up lines, CrowdSec didn&#39;t count wrong passwords", "This page checks again every minute")
+
 	community := func() bool {
 		return strings.Contains(docker(t, "exec", id, "cscli", "decisions", "list", "--origin", "CAPI", "-o", "json"), "198.51.100.77")
 	}

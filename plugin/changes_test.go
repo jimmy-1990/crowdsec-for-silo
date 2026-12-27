@@ -20,7 +20,7 @@ const editable = `{"reading":{"lines":1,"unread":0,"last":null},"bouncers":[%s],
 	{"address":"203.0.113.9","scenario":"Added in Silo","manual":true,"seconds":60},
 	{"address":"203.0.113.9","scenario":"local/silo-bf","manual":false,"seconds":3600}],
 	"never":[{"address":"203.0.113.7","from":""},{"address":"192.0.2.9","from":"silo-allowlist.yaml"}],
-	"never_problem":"","limits":{"attempts":10,"seconds":14400},"blocking":"off","changes":%t,"can_find":true,"lists":[]}`
+	"never_problem":"","problems":[],"checked":true,"limits":{"attempts":10,"seconds":14400},"blocking":"off","changes":%t,"can_find":true,"lists":[]}`
 
 // changeable is a plugin with a helper that answers changes like this, and what it got.
 func changeable(t *testing.T, status int, answer string) (*server, *[]string) {

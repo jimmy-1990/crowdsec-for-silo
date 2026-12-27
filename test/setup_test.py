@@ -164,6 +164,20 @@ esac
         self.assertIn("Couldn't find the Silo container 'other'", self.output)
         self.assertNothingWritten()
 
+    def test_another_container_later(self):
+        self.containers(TWO)
+        self.assertEqual(self.run_setup("--no-input", "--container", "old-silo"), 0, self.output)
+        before = (self.dir / ".env").read_text()
+        self.assertEqual(self.run_setup("--no-input"), 0, self.output)
+        self.assertEqual((self.dir / ".env").read_text(), before)
+        self.assertEqual(self.run_setup("--no-input", "--container", "other"), 1, self.output)
+        self.assertEqual((self.dir / ".env").read_text(), before)
+        self.assertEqual(self.run_setup("--no-input", "--container", "Silo"), 0, self.output)
+        self.assertIn("now watches the container 'Silo'", self.output)
+        self.assertEqual(self.container(), "Silo")
+        self.assertEqual(sorted((self.dir / ".env").read_text().splitlines()),
+                         sorted(before.replace("old-silo", "Silo").splitlines()))
+
     def test_docker_not_available(self):
         self.containers([], status=1)
         self.assertEqual(self.run_setup(), 1, self.output)

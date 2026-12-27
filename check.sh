@@ -48,7 +48,7 @@ check_silo() {
   [ -n "$silo" ] || stop "SILO_CONTAINER is empty in .env. Set it to your Silo container's name."
   docker ps -q >/dev/null || stop "Can't use Docker. Is it running, and are you allowed to use it?"
   silo_state=$(state "$silo") ||
-    stop "There is no container named '$silo'. Fix SILO_CONTAINER in .env, then: docker compose up -d"
+    stop "There is no container named '$silo'. To watch another one: ./setup.sh --container NAME"
   [ "$silo_state" = running ] || stop "The Silo container '$silo' is $silo_state, not running."
   docker logs --tail 1 "$silo" >/dev/null 2>&1 ||
     stop "Docker can't read the log of '$silo'. Its logging driver may not support that."
@@ -119,7 +119,7 @@ check_parsing() {
     return
   fi
   want=$(printf '%s\n' "$lines" | grep -c '')
-  result=$(printf '%s\n' "$lines" | crowdsec cscli explain -v -f - --type silo 2>&1 | awk '
+  result=$(printf '%s\n' "$lines" | crowdsec sh /silo/problems.sh explain 2>&1 | awk '
     # The status of this sign-in, going by the raw line. Quoted text can come from the client.
     function answer(raw) {
       if (raw ~ /^\{/) { if (!match(raw, /[{,] *"status": *"?[0-9]+/)) return 0 }
@@ -179,12 +179,37 @@ check_addresses() {
   note "Silo's Docker network has no IPv6, so it can't see the real address of anyone who connects directly over IPv6. See docs/details.md#real-addresses"
 }
 
-# Would CrowdSec ignore failed sign-ins from this address? Raises no alerts.
+# The things that only CrowdSec's container can tell. The Silo plugin's page shows them too.
+check_rules() {
+  if ! found=$(crowdsec sh /silo/problems.sh now 2>/dev/null </dev/null); then
+    fail "Couldn't test whether CrowdSec would ban someone. Apply the newest setup: docker compose up -d"
+    return
+  fi
+  [ -n "$found" ] || ok "CrowdSec would ban a stranger who guesses passwords"
+  while read -r code detail; do
+    case "$code" in
+      '') ;;
+      rules-changed) fail "CrowdSec's copy of the rule $detail is missing or was changed, so it may not ban anyone who guesses passwords. To put it back: docker compose restart crowdsec" ;;
+      nobody-banned) fail "An exception covers strangers too, so CrowdSec wouldn't ban someone who guesses passwords. Look for a very big range, such as 0.0.0.0/0, in crowdsec/parsers/silo-allowlist.yaml and in any exception that you added to CrowdSec yourself. Remove it, then: docker compose restart crowdsec" ;;
+      not-counted) fail "In a test with made-up lines, CrowdSec didn't count wrong passwords, so it wouldn't ban anyone. If you added something to CrowdSec's own settings, remove it. Otherwise: ./update.sh" ;;
+      not-tried) warn "CrowdSec couldn't test whether someone who guesses passwords would get banned. Look at: docker compose logs crowdsec" ;;
+      own-profiles) warn "CrowdSec has its own settings in $detail, which aren't from crowdsec-for-silo. Because of them, the ban length from the plugin's page isn't used" ;;
+      own-config) warn "CrowdSec has its own settings in $detail, which aren't from crowdsec-for-silo. Because of them, it may forget earlier bans after 7 days, and longer bans for whoever comes back may not work" ;;
+      *) warn "CrowdSec's container found a problem: $code $detail" ;;
+    esac
+  done <<E
+$found
+E
+}
+
+# Would CrowdSec ignore failed sign-ins from this address? Raises no alerts. The second part is
+# for the addresses that were added on the plugin's page.
 never_banned() {
   echo "time=$(date -u +%Y-%m-%dT%H:%M:%S.000Z) level=INFO msg=\"apiv2 request\" component=apiv2" \
     "request_id=0 api_major=2 operation_id=login method=POST path_pattern=/api/v2/auth/login" \
     "status=401 status_class=4xx error_code=none auth_class=public duration_ms=1 body_bytes=1" \
-    "client_ip=$1" | crowdsec cscli explain -v -f - --type silo 2>&1 | grep -q 'ignored by whitelist'
+    "client_ip=$1" | crowdsec sh /silo/problems.sh explain 2>&1 | grep -q 'ignored by whitelist' ||
+    crowdsec cscli allowlists check "$1" 2>/dev/null </dev/null | grep -q 'is allowlisted'
 }
 
 # Bouncers on other machines. A key used from a second address is listed as name@address.
@@ -253,6 +278,7 @@ check_crowdsec
 check_reading
 check_parsing
 check_addresses
+check_rules
 check_proxies
 check_blocking
 check_helper
