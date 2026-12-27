@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -30,6 +31,7 @@ var done = map[string]string{
 	"unblock": "Blocking is off now. Guessing is still detected.",
 	"list":    "The blocklist was added.",
 	"unlist":  "The blocklist was removed.",
+	"upload":  "The blocklist was added. If there was one from a file with that name, this one replaced it.",
 	"share":   "Sharing is on now. The community blocklist can take up to two hours to arrive.",
 	"unproxy": "The proxy was removed from CrowdSec's list. Its key doesn't work any more.",
 	"unshare": "Sharing is off now. The community blocklist is removed within a minute.",
@@ -64,10 +66,7 @@ type change struct {
 // change does what a form on the page asks for. Then it sends the browser back to the page,
 // so that reloading doesn't do it again.
 func (s *server) change(ctx context.Context, user int, req *pluginv1.HandleHTTPRequest) (*pluginv1.HandleHTTPResponse, error) {
-	form, err := url.ParseQuery(string(req.GetBody()))
-	if err != nil {
-		form = url.Values{}
-	}
+	form, name, file := readForm(req)
 	number := func(name string) int {
 		n, _ := strconv.Atoi(form.Get(name)) // the helper refuses 0
 		return n
@@ -87,6 +86,12 @@ func (s *server) change(ctx context.Context, user int, req *pluginv1.HandleHTTPR
 		}
 		return s.show(ctx, user, page{Lookup: l})
 	}
+	if form.Get("action") == "upload" {
+		if err := s.upload(ctx, user, form.Get("token"), name, file); err != nil {
+			return s.show(ctx, user, page{Error: err.Error()})
+		}
+		return redirect("upload"), nil
+	}
 	want := change{Action: form.Get("action"), Address: strings.TrimSpace(form.Get("address")), Seconds: number("seconds"),
 		Attempts: number("attempts"), URL: strings.TrimSpace(form.Get("url")), Name: form.Get("name")}
 	if form.Has("slow") {
@@ -100,9 +105,56 @@ func (s *server) change(ctx context.Context, user int, req *pluginv1.HandleHTTPR
 	if err := s.makeChange(ctx, user, form.Get("token"), want); err != nil {
 		return s.show(ctx, user, page{Error: err.Error(), Entered: want})
 	}
+	return redirect(want.Action), nil
+}
+
+func redirect(done string) *pluginv1.HandleHTTPResponse {
 	resp := respond(http.StatusSeeOther, "text/plain; charset=utf-8", nil)
-	resp.Headers["Location"] = "status?done=" + url.QueryEscape(want.Action)
-	return resp, nil
+	resp.Headers["Location"] = "status?done=" + url.QueryEscape(done)
+	return resp
+}
+
+// readForm returns what's in a form, and its file if it has one. A form that can't be read has no
+// token, so it can't change anything.
+func readForm(req *pluginv1.HandleHTTPRequest) (form url.Values, name string, file []byte) {
+	r := http.Request{Method: http.MethodPost, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(req.GetBody()))}
+	for key, value := range req.GetHeaders() {
+		if strings.EqualFold(key, "Content-Type") {
+			r.Header.Set(key, value)
+		}
+	}
+	if !strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/") {
+		form, err := url.ParseQuery(string(req.GetBody()))
+		if err != nil {
+			form = url.Values{}
+		}
+		return form, "", nil
+	}
+	if err := r.ParseMultipartForm(8 << 20); err != nil { // Silo doesn't let that much through
+		return url.Values{}, "", nil
+	}
+	defer func() { _ = r.MultipartForm.RemoveAll() }()
+	if f, about, err := r.FormFile("file"); err == nil {
+		defer func() { _ = f.Close() }()
+		name = about.Filename
+		if file, err = io.ReadAll(f); err != nil {
+			return url.Values{}, "", nil
+		}
+	}
+	return r.MultipartForm.Value, name, file
+}
+
+// upload adds a blocklist from a file.
+func (s *server) upload(ctx context.Context, user int, token, name string, file []byte) error {
+	to, err := s.formSettings(user, token)
+	if err != nil {
+		return err
+	}
+	if name == "" {
+		return errors.New("Choose a file first")
+	}
+	_, err = to.send(ctx, "upload", http.StatusNoContent, map[string]string{"name": name, "text": string(file)})
+	return err
 }
 
 func (s *server) makeChange(ctx context.Context, user int, token string, want change) error {
@@ -168,7 +220,10 @@ func (s *server) lookup(ctx context.Context, user int, token, address string) (*
 	if err := json.Unmarshal(answer, &f); err != nil || f.Address == "" {
 		return nil, errUnreadable
 	}
-	l := &lookup{Address: f.Address, Private: f.Private, Never: f.Never, Lists: f.Lists}
+	l := &lookup{Address: f.Address, Private: f.Private, Never: f.Never}
+	for _, link := range f.Lists {
+		l.Lists = append(l.Lists, listName(link))
+	}
 	for _, b := range f.Bans {
 		l.Bans = append(l.Bans, b.ban())
 	}

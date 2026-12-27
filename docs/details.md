@@ -62,7 +62,7 @@ If your Silo is too old to log wrong passwords in other apps, `./check.sh` says 
 
 ## Blocklists
 
-On the page in Silo, you can add links to lists of addresses that you want to block, whether or not
+On the page in Silo, you can add lists of addresses that you want to block, whether or not
 they ever try your server. If you want to try one, start small. For example, this one has about 20,000
 addresses that are on at least three other lists:
 
@@ -70,11 +70,13 @@ addresses that are on at least three other lists:
 https://raw.githubusercontent.com/stamparm/ipsum/master/levels/3.txt
 ```
 
-- **What works:** a plain list on the internet, behind an `https://` link, with one address or range per
-  line. Comments and more columns are fine.
-- **Updates:** each list is downloaded again every day. If that fails, the old copy stays and the page
-  says so.
-- **Size:** all lists together can have 500,000 entries.
+- **What works:** a plain list with one address or range per line. Comments and more columns are fine.
+  Use an `https://` link to a list on the internet, or upload your own file.
+- **Updates:** lists with a link are downloaded again every day. If that fails, the old copy stays and the
+  page says so. To change a file, upload it again with the same name.
+- **Size:** a file can have up to 3.5 MB, about 230,000 addresses. All lists together can have 5 million
+  entries. A million need about 170 MB of memory, and twice that while a new version replaces the old
+  one. If there isn't enough, the page says so and the old version stays.
 - **Who's never blocked:** private addresses, and everyone who's never banned.
 - **Where:** only at this machine's firewall, and only while blocking is on. A reverse proxy on another
   machine doesn't get the lists.

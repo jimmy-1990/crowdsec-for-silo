@@ -8,8 +8,11 @@
 # anyone who's never banned: a first line that only this file has, then one address or range
 # per line. They don't go through CrowdSec: it's slow with this many, its bouncer can't block
 # ranges, and it can miss that an address was removed.
+# If it can't load them, the old ones stay and /settings/blocklist-failed says why: "memory" and
+# how many MB it needs, or "other". The helper reads that.
 set -eu
 list=/settings/blocklist
+failed=/settings/blocklist-failed
 temp=/tmp/blocklist
 name=silo-blocklists
 
@@ -34,13 +37,24 @@ add_sets() { # 4 or 6, and the format of a line
   done
 }
 
+# The firewall keeps them in memory, about 170 bytes for each. While a new version loads, the old
+# one is there too. Without this check, a small machine could stop other programs to make room.
+enough_memory() {
+  need=$(($(wc -l < "$list") / 6 / 1024 + 100)) # MB
+  free=$(($(sed -n 's/^MemAvailable: *\([0-9]*\) kB$/\1/p' /proc/meminfo) / 1024))
+  [ "$free" -ge "$need" ] || { reason="memory $need"; return 1; }
+}
+
 load() {
+  reason=other new=
+  trap 'if [ -n "$new" ]; then remove "$new"; fi; echo "$reason" > "$failed"' EXIT
+  trap 'trap - EXIT; if [ -n "$new" ]; then remove "$new"; fi; exit 1' TERM # start.sh changed its mind
+  enough_memory
   rm -rf "$temp"
   mkdir "$temp"
   new=$name-a old=$name-b sets=0
   if table_exists "$new"; then new=$name-b old=$name-a; fi
   remove "$new"
-  trap 'remove "$new"' EXIT # if this fails
   nft add table inet "$new"
   : > "$temp/rules"
   add_sets 4 '^[0-9.]+(-[0-9.]+)?$'
@@ -57,12 +71,12 @@ load() {
     echo "}"
     if table_exists "$old"; then echo "delete table inet $old"; fi
   } | nft -f -
-  trap - EXIT
-  rm -rf "$temp"
+  trap - EXIT TERM
+  rm -rf "$temp" "$failed"
 }
 
 case "${1-}" in
   load) load ;;
-  unload) remove "$name-a"; remove "$name-b"; rm -rf "$temp" ;;
+  unload) remove "$name-a"; remove "$name-b"; rm -rf "$temp" "$failed" ;;
   *) sed -n '2,/^set/s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
 esac

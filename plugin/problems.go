@@ -173,6 +173,12 @@ func (h helperStatus) explain(p problem) trouble {
 		return ownFile("/etc/crowdsec/profiles.yaml.local", "the ban length that you set on this page isn't used")
 	case "own-config":
 		return ownFile("/etc/crowdsec/config.yaml.local", "it may forget earlier bans after 7 days, and longer bans for whoever comes back may not work")
+	case "lists-memory":
+		return trouble{"warn", fmt.Sprintf("Silo's machine doesn't have enough free memory for the newest version of your blocklists. That needs about %s MB.", p.Detail),
+			[]step{{Text: "Remove a big list under \"Blocklists\" on this page, or free up memory. It's tried again every hour."}}}
+	case "lists-failed":
+		return trouble{"warn", "The newest version of your blocklists couldn't be loaded into the firewall.",
+			[]step{{Text: "It's tried again every hour. To see what went wrong, run this in the crowdsec-for-silo folder on Silo's machine:", Command: "docker compose logs --tail 50 bouncer"}}}
 	case "blocking-stopped":
 		return trouble{"bad", "Blocking was turned on, but the part that does it on this machine isn't running, so it blocks nobody.",
 			[]step{{Text: here, Command: "docker compose --profile enforce up -d"}}}

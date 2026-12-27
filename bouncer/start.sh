@@ -9,6 +9,8 @@ state=/settings/bouncer # what it is now, or no file if this isn't running
 lists=/settings/blocklist
 applied=/settings/blocklist-applied # the first line of the one that's blocked now, or no file
 loaded=unknown # there can be one left over from a crash
+loading= # the process that does it. Millions of addresses take a minute.
+retry= # when to try again after a problem
 ports=/settings/ports
 listed=0 # when the ports were listed
 pid=
@@ -40,18 +42,34 @@ current_lists() {
   [ $(($(date +%s) - changed)) -gt 172800 ] || head -n 1 "$lists"
 }
 
+stop_loading() {
+  [ -n "$loading" ] || return 0
+  kill "$loading" 2>/dev/null || true
+  wait "$loading" || true
+  loading=
+}
+
 update_lists() {
   current=$(current_lists)
-  [ "$current" != "$loaded" ] || return 0
-  loaded=$current
-  if [ -z "$current" ]; then
-    rm -f "$applied"
-    /blocklist.sh unload || echo "The blocklists couldn't be removed" >&2
-  elif /blocklist.sh load; then
-    echo "$current" > "$applied"
-    echo "Loaded the blocklists"
-  else
-    echo "The blocklists couldn't be loaded" >&2
+  if [ "$current" != "$loaded" ] || { [ -n "$retry" ] && [ "$(date +%s)" -ge "$retry" ]; }; then
+    stop_loading
+    loaded=$current retry=
+    if [ -z "$current" ]; then
+      rm -f "$applied"
+      /blocklist.sh unload || echo "The blocklists couldn't be removed" >&2
+    else
+      /blocklist.sh load &
+      loading=$!
+    fi
+  elif [ -n "$loading" ] && ! kill -0 "$loading" 2>/dev/null; then
+    if wait "$loading"; then
+      echo "$loaded" > "$applied"
+      echo "Loaded the blocklists"
+    else
+      echo "The blocklists couldn't be loaded. The next try is in an hour." >&2
+      retry=$(($(date +%s) + 3600))
+    fi
+    loading=
   fi
 }
 
@@ -66,7 +84,7 @@ if [ ! -d /settings ]; then # on a proxy
   exec /usr/local/bin/crowdsec-firewall-bouncer -c /etc/bouncer.yaml
 fi
 
-trap 'rm -f "$state" "$applied" "$ports"; stop; /blocklist.sh unload; exit 0' TERM INT
+trap 'rm -f "$state" "$applied" "$ports"; stop_loading; stop; /blocklist.sh unload; exit 0' TERM INT
 rm -f "$state" "$applied" "$ports" # left over from a crash
 now=
 while :; do

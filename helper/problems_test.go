@@ -52,6 +52,18 @@ func TestSetupProblems(t *testing.T) {
 			write(t, dir, bouncerFile, "on\n")
 			write(t, dir, "bouncers", `[]`)
 		}, "[] true"},
+		"not enough memory": {"", func(t *testing.T, _ *crowdsec, dir string) {
+			write(t, dir, bouncerFile, "on\n")
+			write(t, dir, failedFile, "memory 712\n")
+		}, "[{lists-memory 712}] true"},
+		"lists not loaded": {"", func(t *testing.T, _ *crowdsec, dir string) {
+			write(t, dir, bouncerFile, "on\n")
+			write(t, dir, failedFile, "other\n")
+		}, "[{lists-failed }] true"},
+		"lists not needed": {"", func(t *testing.T, _ *crowdsec, dir string) {
+			write(t, dir, bouncerFile, "off\n")
+			write(t, dir, failedFile, "other\n")
+		}, "[] true"},
 		"wide exceptions": {"", func(t *testing.T, _ *crowdsec, dir string) {
 			write(t, dir, "file", `["192.0.2.5","0.0.0.0/1","10.0.0.0/8","2000::/3"]`)
 		}, "[{wide-exception 0.0.0.0/1} {wide-exception 2000::/3}] true"},

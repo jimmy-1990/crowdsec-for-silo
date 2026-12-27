@@ -51,6 +51,8 @@ func TestExplainsProblems(t *testing.T) {
 		{"open-api", "198.51.100.4 8081"}:      {"is open on 198.51.100.4, which isn&#39;t a private address"},
 		{"own-profiles", "/etc/crowdsec/x; y"}: {`warn">CrowdSec has its own settings in /etc/crowdsec/profiles.yaml.local`, "mv /etc/crowdsec/profiles.yaml.local /etc/crowdsec/profiles.yaml.local.old &amp;&amp; docker compose restart crowdsec<"},
 		{"own-config", ""}:                     {"mv /etc/crowdsec/config.yaml.local /etc/crowdsec/config.yaml.local.old"},
+		{"lists-memory", "712"}:                {`warn">Silo&#39;s machine doesn&#39;t have enough free memory`, "about 712 MB", "Remove a big list"},
+		{"lists-failed", ""}:                   {`warn">The newest version of your blocklists`, command + "docker compose logs --tail 50 bouncer<"},
 		{"blocking-stopped", ""}:               {`bad">Blocking was turned on, but`, command + "docker compose --profile enforce up -d<"},
 		{"blocking-lost", ""}:                  {`bad">The part that does the blocking`, "logs --tail 50 bouncer<"},
 		{"from-the-future", "<b>x</b>"}:        {`warn">There&#39;s a problem that this version`, command + "./check.sh<"},

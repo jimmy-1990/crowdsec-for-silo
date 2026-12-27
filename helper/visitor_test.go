@@ -96,7 +96,7 @@ func TestFindRequests(t *testing.T) {
 	ask := func(changes bool, key, body string) string {
 		h := newHandler("right", changes, nil, nil, func(_ context.Context, id string) (*visitor, error) {
 			return &visitor{Address: "for " + id}, problem
-		}, nil)
+		}, nil, nil)
 		req := httptest.NewRequest("POST", "/v1/find", strings.NewReader(body))
 		req.Header.Set("Authorization", "Bearer "+key)
 		w := httptest.NewRecorder()

@@ -74,6 +74,13 @@ func (c *crowdsec) problems(s *status) (all []problem, checked bool) {
 		}
 	}
 
+	if why, need, _ := strings.Cut(strings.TrimSpace(c.setting(failedFile)), " "); why != "" && c.blocking() == "on" {
+		if why == "memory" {
+			all = append(all, problem{"lists-memory", need})
+		} else {
+			all = append(all, problem{Code: "lists-failed"})
+		}
+	}
 	for _, n := range s.Never {
 		if p, err := parseAddress(n.Address); err == nil && tooWide(p) {
 			all = append(all, problem{"wide-exception", n.Address})
