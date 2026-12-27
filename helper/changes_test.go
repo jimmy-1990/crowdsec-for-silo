@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 const listsJSON = `[
@@ -120,6 +121,45 @@ func TestWhileReloading(t *testing.T) {
 		made, _ := os.ReadFile(filepath.Join(dir, "tries"))
 		if got := strings.Count(string(made), "x"); got != tries || (err == nil) != (tries == 3) {
 			t.Errorf("%s: %d tries, %v", problem, got, err)
+		}
+	}
+}
+
+// The page only asks, so it can also try again after a connection that broke off. A change can't:
+// nobody knows whether it was made.
+func TestAskingWhileReloading(t *testing.T) {
+	for problem, want := range map[string]struct{ asking, changing int }{
+		`Get "http://crowdsec:8080/v1/allowlists": API error: sql: database is closed`: {2, 2},
+		"while performing request: read: connection reset by peer; 4 retries left":     {2, 1},
+		"while performing request: EOF; 4 retries left":                                {2, 1},
+		"something else": {1, 1},
+	} {
+		lines := 5
+		c, dir := fake(t, &lines)
+		write(t, dir, "problem", problem)
+		// Fails the first time, and waits if cscli would.
+		cscli := "#!/bin/sh\ncd \"" + dir + "\"\necho x >> tries\n[ $(grep -c x tries) -gt 1 ] && echo '[]' && exit\n" +
+			"cat problem >&2\ngrep -q 'retries left' problem && exec sleep 20\nexit 1\n"
+		if err := os.WriteFile(filepath.Join(dir, "cscli"), []byte(cscli), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		tries := func(ask func(context.Context) error) int {
+			_ = os.Remove(filepath.Join(dir, "tries"))
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			defer cancel()
+			err := ask(ctx)
+			text, _ := os.ReadFile(filepath.Join(dir, "tries"))
+			got := strings.Count(string(text), "x")
+			if (err == nil) != (got > 1) {
+				t.Errorf("%s: %d tries, and %v", problem, got, err)
+			}
+			return got
+		}
+		var all []any
+		asking := tries(func(ctx context.Context) error { return c.run(ctx, &all, "decisions", "list") })
+		changing := tries(func(ctx context.Context) error { return c.do(ctx, "decisions", "add") })
+		if asking != want.asking || changing != want.changing {
+			t.Errorf("%s: asked %d times and changed %d times, want %+v", problem, asking, changing, want)
 		}
 	}
 }

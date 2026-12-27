@@ -89,6 +89,8 @@ You're done. The page is in the admin menu, under **Plugin apps**, and called **
 
 ## Use it
 
+If something is set up wrong, the page says so at the top, with what to do about it.
+
 If you allowed changes, you can do these on the page:
 
 - Unban someone, or ban an address.
@@ -111,13 +113,15 @@ You can change your mind about anything. In the `crowdsec-for-silo` folder:
 | Turn on blocking | `./setup.sh --block` |
 | Add the page to Silo, or see the connection code again | `./setup.sh --plugin` |
 | Allow changes on the page, or stop allowing them | `./setup.sh --changes yes` or `no` |
+| Watch another container, if Silo's got a new name | `./setup.sh --container NAME` |
 | Block at a reverse proxy on another machine | `./setup.sh --proxy ADDRESS` ([how](docs/proxy.md)) |
 
 The page inside Silo updates itself. What's new is in the [changelog](CHANGELOG.md).
 
 ## If something is wrong
 
-Start with `./check.sh`. It says what's broken and usually how to fix it.
+Look at the top of the page in Silo first. If there's a problem in your setup, it's listed there with a
+command that you can copy, or a step to do by hand. `./check.sh` does the same without the page.
 
 - **Someone was banned by mistake.** Choose **Unban** on the page. If it was you, open Silo from
   your home network or another internet connection, because only the one you used is banned. Or run this on

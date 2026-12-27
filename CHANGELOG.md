@@ -10,6 +10,15 @@
 - **If your reverse proxy runs its own CrowdSec**, there's now
   [an exception](docs/proxy.md#if-the-proxy-already-runs-crowdsec) that keeps it from banning people who just use
   Silo.
+- **Problems in your setup**: the Silo plugin now finds them and shows them at the top of its page, each
+  with a command to copy or a step to do. For example, it notices when CrowdSec watches the wrong container,
+  when Silo's log settings hide what this needs, or when an exception keeps everyone from being banned.
+  `./check.sh` finds more of them too.
+- **If Silo's container gets a new name**, `./setup.sh --container NAME` now switches to it. Before, that only
+  worked the first time.
+- **Fixed**: right after changing a limit, the page could say for a moment that CrowdSec isn't answering.
+- **Fixed**: running `./check.sh` just as CrowdSec started could keep the page from working until the next
+  restart.
 
 To get it, run `./update.sh`.
 

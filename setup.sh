@@ -347,7 +347,7 @@ client_address() {
 
 # Would CrowdSec ignore a sign-in line like this one? Raises no alerts.
 never_banned() {
-  printf '%s\n' "$1" | docker compose exec -T crowdsec cscli explain -v -f - --type silo 2>&1 |
+  printf '%s\n' "$1" | docker compose exec -T crowdsec sh /silo/problems.sh explain 2>&1 |
     grep -q 'ignored by whitelist'
 }
 
@@ -584,7 +584,7 @@ if [ "$need_env" = yes ]; then
   [ -n "$container" ] || choose_container
   silo=$container
 else
-  silo=$(setting SILO_CONTAINER)
+  silo=${container:-$(setting SILO_CONTAINER)}
   [ -n "$silo" ] || die "SILO_CONTAINER is empty in .env. Set it to your Silo container's name."
   [ "$plugin" = no ] || [ "$block" = yes ] || try=no
 fi
@@ -608,6 +608,10 @@ fi
 [ -z "$proxy" ] || allow="$allow $proxy" # only matters for a new allowlist
 [ "$need_allowlist" = yes ] && { write_allowlist; echo "Wrote $allowlist"; }
 [ "$need_env" = yes ] && { write_env; echo "Wrote .env"; }
+if [ "$(setting SILO_CONTAINER)" != "$silo" ]; then
+  set_setting SILO_CONTAINER "$silo"
+  echo "CrowdSec now watches the container '$silo'"
+fi
 
 [ "$plugin" = yes ] && prepare_plugin
 if [ -n "$proxy" ] && [ "$(setting LAPI_ADDRESS)" != "$own" ]; then set_setting LAPI_ADDRESS "$own"; fi

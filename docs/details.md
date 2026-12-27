@@ -104,9 +104,9 @@ To never ban an address, add it to `crowdsec/parsers/silo-allowlist.yaml`, then 
 
 ## Settings
 
-`setup.sh` never overwrites your settings, so you can run it again at any time. They're in `.env`
-and `crowdsec/parsers/silo-allowlist.yaml`. What you change on the page in Silo is kept by CrowdSec
-itself, and survives updates.
+`setup.sh` only changes settings that you give it an option for, so you can run it again at any time.
+They're in `.env` and `crowdsec/parsers/silo-allowlist.yaml`. What you change on the page in Silo is
+kept by CrowdSec itself, and survives updates.
 
 `./setup.sh --help` lists all options, including the ones for installing without questions.
 
@@ -161,7 +161,23 @@ your server has no public IPv6 address, or your router blocks incoming IPv6.
   it, up to a minute old. It can't open or close anything. An open port isn't always reachable from the
   internet: the page can't see what your router or a firewall lets through. Ports of containers usually
   get around the rules of `ufw`. This needs changes to be allowed or blocking to be on.
-- `./check.sh` checks more than the page does, such as whether Silo sees real addresses.
+- `./check.sh` finds a few things that the page doesn't, such as a Docker network without IPv6.
+
+**Problems in your setup** are at the top of the page, the worst first. Red ones mean that guessing isn't
+detected or blocked, yellow ones that something else needs a look. The page looks again every minute, so
+what you've fixed goes away. It finds these:
+
+- CrowdSec can't read Silo's log, or watches a container that isn't there.
+- Silo's log settings hide what this needs, or Silo is too old to log wrong passwords in other apps.
+- Silo sees Docker's address instead of the visitor's.
+- Nobody would be banned, because of an exception, a changed rule or something you added to CrowdSec. To
+  find out, CrowdSec tries a few made-up wrong passwords every hour. They don't count, and nobody else
+  gets to see them.
+- Your proxy's own address could get banned, or it stopped asking for bans.
+- Blocking should be on, but doesn't work.
+- CrowdSec's port is open to strangers, or your own CrowdSec settings override the ones on the page.
+
+The page never changes any of this by itself.
 
 **How it works.** The plugin asks a small helper, which `setup.sh` starts next to CrowdSec. Silo can
 reach it, other machines can't. The helper can't use Docker or change the firewall. It downloads your
@@ -175,6 +191,9 @@ their ports. Nothing of this leaves your machine.
 
 Silo doesn't tell plugins where a visitor comes from. For **Find my address**, the page makes a request
 to Silo, and CrowdSec's container looks up that request in Silo's log. No other website is asked.
+
+CrowdSec's container also looks for problems in your setup, because it can read Silo's log. It only
+passes on what's wrong, never a line from the log.
 
 **The connection code** contains the helper's address and a key. It's made from `.env` and stays
 the same when you update. It only changes if you change `HELPER_ADDRESS`, `HELPER_PORT` or

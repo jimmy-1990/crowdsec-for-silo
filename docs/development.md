@@ -22,6 +22,7 @@ On every push to `main` and every pull request:
 - **The exception for a proxy's own CrowdSec**, with CrowdSec's rules for nginx: normal use isn't banned,
   wrong passwords and scanners still are.
 - **`setup.sh`, `update.sh` and `check.sh`.**
+- **Finding problems in a setup**, by causing each one on purpose.
 - **The whole install**, on a fresh Docker host next to a stand-in for Silo, then guessing from
   outside over IPv4 and IPv6. The guesser gets blocked, on Docker's published ports and on the host's
   own, while others still get through. Unbanning and stopping the bouncer let them back in.
@@ -46,13 +47,14 @@ server.
 ```sh
 python3 test/setup_test.py
 python3 test/run.py
+python3 test/problems_test.py
 python3 test/proxy_test.py
 python3 test/check_test.py
 python3 test/install_test.py
 make -C plugin test e2e build
 ```
 
-The first five need Python 3.9 or newer, and all but the first need Docker. They use temporary
+The first six need Python 3.9 or newer, and all but the first need Docker. They use temporary
 containers and leave your firewall's own rules alone. The install test runs privileged containers. The
 sign-in cases are in `test/lines.py`.
 

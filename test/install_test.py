@@ -300,6 +300,16 @@ except urllib.error.HTTPError as e:
         self.assertIn("OK    The Silo plugin's helper is running", output)
         self.assertEqual([(b["name"], b["connected"]) for b in self.plugin_status(output)["bouncers"]],
                          [("silo", True)])
+        with self.subTest("problems in the setup"):
+            def problems():
+                status = self.plugin_status(output)
+                return [p["code"] for p in status["problems"]] if status["checked"] else None
+            # The stand-in is like an older Silo, which doesn't log these.
+            self.wait(lambda: problems() == ["other-apps"])
+            self.host("docker compose stop socket-proxy")
+            self.wait(lambda: problems() == ["no-docker"])
+            self.host("docker compose up -d")  # what the page says
+            self.wait(lambda: problems() == ["other-apps"])
         with self.subTest("other machines can't reach CrowdSec or the helper"):
             self.assertFalse(self.reaches("198.18.79.30", (NAME, 8081)))
             self.assertFalse(self.reaches("198.18.79.30", (NAME, 8082)))

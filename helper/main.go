@@ -51,6 +51,10 @@ type status struct {
 	CanPorts bool `json:"can_ports"`
 	// Null if the bouncer on this machine isn't running.
 	Ports []port `json:"ports"`
+	// What's set up wrong. Missing in helpers before v0.8.0.
+	Problems []problem `json:"problems"`
+	// Whether CrowdSec's container looked for problems in the last few minutes.
+	Checked bool `json:"checked"`
 }
 
 func newHandler(key string, changes bool, getStatus func(context.Context) (*status, error), makeChange func(context.Context, change) error, find func(context.Context, string) (*visitor, error), lookup func(context.Context, string) (*found, error)) http.Handler {

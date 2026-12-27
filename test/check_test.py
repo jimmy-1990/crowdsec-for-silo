@@ -236,6 +236,40 @@ class Check(unittest.TestCase):
         self.assertCheck(0, "OK    Bouncer 'proxy' at 127.0.0.1", "NOTE  Blocking is off")
         self.assertNotIn("can't stop visitors", self.check()[1])
 
+    def test_proxy_that_can_be_banned(self):
+        def cscli(*args):
+            return self.compose("exec", "-T", "crowdsec", "cscli", *args)
+        self.silo(sign_in())
+        key = cscli("bouncers", "add", "proxy", "-o", "raw").strip()
+        self.addCleanup(cscli, "bouncers", "delete", "proxy")
+        docker("run", "--rm", "--network", f"{PROJECT}_visitors", "--ip", "198.18.77.30", "alpine:3.22",
+               "wget", "-qO", "/dev/null", "--header", f"X-Api-Key: {key}", "http://198.18.77.2:8080/v1/decisions")
+        warning = "WARN  The proxy's address, 198.18.77.30, could get banned"
+        self.assertCheck(0, warning)
+        # Like the Silo plugin's page.
+        cscli("allowlists", "create", "silo", "--description", "test")
+        self.addCleanup(cscli, "allowlists", "delete", "silo")
+        cscli("allowlists", "add", "silo", "198.18.77.30")
+        self.assertNotIn(warning, self.check()[1])
+
+    def test_rules(self):
+        def sh(script):
+            self.compose("exec", "-T", "crowdsec", "sh", "-c", script)
+        self.silo(sign_in())
+        self.assertCheck(0, "OK    CrowdSec would ban a stranger who guesses passwords")
+        rule = "/etc/crowdsec/scenarios/silo-bf.yaml"
+        self.addCleanup(sh, "cp /silo/scenarios/silo-bf.yaml /etc/crowdsec/scenarios/")
+        sh(f"sed -i 's/^leakspeed: .*/leakspeed: 1s/' {rule}")
+        self.assertCheck(1, "FAIL  CrowdSec's copy of the rule silo-bf.yaml is missing or was changed")
+        sh(f"cp /silo/scenarios/silo-bf.yaml {rule}")
+        mine = "/etc/crowdsec/parsers/s02-enrich/mine.yaml"
+        self.addCleanup(sh, f"rm -f {mine}")
+        sh(f"printf 'name: test/mine\nwhitelist:\n  reason: x\n  cidr: [\"0.0.0.0/0\"]\n' > {mine}")
+        self.assertCheck(1, "FAIL  An exception covers strangers too")
+        sh(f"rm {mine}; cp /etc/crowdsec/profiles.yaml /etc/crowdsec/profiles.yaml.local; touch /settings/limits")
+        self.addCleanup(sh, "rm -f /etc/crowdsec/profiles.yaml.local /settings/limits")
+        self.assertCheck(0, "WARN  CrowdSec has its own settings in /etc/crowdsec/profiles.yaml.local")
+
     def test_plugin_helper(self):
         self.silo(sign_in())
         self.assertNotIn("helper", self.check()[1])

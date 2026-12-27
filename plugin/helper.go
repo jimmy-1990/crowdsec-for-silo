@@ -39,6 +39,7 @@ type alert struct {
 
 // overview is everything the page shows.
 type overview struct {
+	Troubles []trouble // what's set up wrong
 	Checks   []check
 	Alerts   []alert
 	Bans     []ban
@@ -160,6 +161,8 @@ type helperStatus struct {
 	ListsBlocked bool        `json:"lists_blocked"`
 	CanPorts     bool        `json:"can_ports"`
 	Ports        []port      `json:"ports"`
+	Problems     []problem   `json:"problems"` // missing if the helper is from v0.7.0 or older
+	Checked      bool        `json:"checked"`
 }
 
 // askHelper returns the HTTP status and the answer.
@@ -193,8 +196,8 @@ func (s settings) overview(ctx context.Context) (overview, error) {
 		return overview{}, errUnreadable
 	}
 	o := overview{
-		Checks: append([]check{h.reading()}, h.blocking()...),
-		Never:  h.Never, NeverProblem: h.NeverProblem, CanChange: h.Changes, OldHelper: h.Never == nil,
+		Troubles: h.troubles(), Checks: h.checks(),
+		Never: h.Never, NeverProblem: h.NeverProblem, CanChange: h.Changes, OldHelper: h.Never == nil,
 		Limits: h.Limits, Blocking: h.Blocking, Sharing: h.Sharing, CanFind: h.CanFind,
 		Blocklists: h.Lists, CanList: h.Lists != nil, ListsBlocked: h.ListsBlocked,
 		CanPorts: h.CanPorts, KnowsPorts: h.Ports != nil,
@@ -229,10 +232,25 @@ func (s settings) overview(ctx context.Context) (overview, error) {
 	return o, nil
 }
 
+// checks says how things are, apart from what's in troubles.
+func (h helperStatus) checks() []check {
+	var all []check
+	switch {
+	case h.Problems == nil:
+		all = append(all, check{"", "This page can also look for problems in your setup. For that, run ./update.sh in the crowdsec-for-silo folder."})
+	case !h.Checked:
+		all = append(all, check{"", "Your setup hasn't been checked yet. That takes up to 2 minutes after a start. If this doesn't change, run ./update.sh in the crowdsec-for-silo folder."})
+	case len(h.troubles()) == 0 && h.NeverProblem == "":
+		all = append(all, check{"good", "No problems found in your setup."})
+	}
+	if !h.readsNothing() {
+		all = append(all, h.reading())
+	}
+	return append(all, h.blocking()...)
+}
+
 func (h helperStatus) reading() check {
 	switch r := h.Reading; {
-	case r.Unread > 0:
-		return check{"bad", fmt.Sprintf("CrowdSec didn't understand %s since it started, so it can miss password guessing. Silo's log format may have changed. To see an example, run ./check.sh in the crowdsec-for-silo folder.", count(r.Unread, "sign-in line"))}
 	case r.Lines == 0:
 		return check{"", "CrowdSec hasn't read anything from Silo's log since it started. If that doesn't change while people use Silo, run ./check.sh in the crowdsec-for-silo folder."}
 	case r.Last == nil:
@@ -242,7 +260,8 @@ func (h helperStatus) reading() check {
 	}
 }
 
-// blocking says who does the blocking: the firewall here, and proxies on other machines.
+// blocking says who does the blocking: the firewall here, and proxies on other machines. The
+// ones that don't work are in troubles.
 func (h helperStatus) blocking() []check {
 	here := check{"", "Blocking is off on this machine."}
 	var proxies []check
@@ -258,10 +277,6 @@ func (h helperStatus) blocking() []check {
 		case b.Connected:
 			proxied = true
 			proxies = append(proxies, check{"good", fmt.Sprintf("Blocking is on at %s (%s).", b.Name, b.Address)})
-		case b.LastPull == nil:
-			proxies = append(proxies, check{"bad", fmt.Sprintf("%s has never connected, so nothing is blocked there.", b.Name)})
-		default:
-			proxies = append(proxies, check{"bad", fmt.Sprintf("%s stopped asking for bans %s, so nothing is blocked there.", b.Name, ago(*b.LastPull))})
 		}
 	}
 	switch {

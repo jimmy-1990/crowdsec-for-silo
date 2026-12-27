@@ -150,7 +150,7 @@ func (c *crowdsec) allow(ctx context.Context, address string) error {
 	if err != nil {
 		return err
 	}
-	if target.Addr().Is4() && target.Bits() < 8 || target.Addr().Is6() && target.Bits() < 16 {
+	if tooWide(target) {
 		return refusal("That range is so big that CrowdSec would hardly ban anyone")
 	}
 	lists, err := c.lists(ctx)

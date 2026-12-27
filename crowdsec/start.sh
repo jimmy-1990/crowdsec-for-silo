@@ -5,7 +5,7 @@
 # Also turns sharing with CrowdSec's central service on and off, which the helper asks for in
 # /settings/sharing. Without that file, .env decides.
 # Also looks up the address of whoever has the page open, because Silo doesn't tell plugins, and
-# lists which containers use this machine's ports.
+# lists which containers use this machine's ports. problems.sh looks for problems every minute.
 set -u
 limits=/settings/limits
 rules=/etc/crowdsec/scenarios
@@ -213,5 +213,11 @@ while sleep 1; do
   elif [ "$now" = on ] || cscli decisions delete --origin CAPI >/dev/null 2>&1; then
     forget=
   fi
+done &
+rm -f /settings/problems
+while sleep 5; do
+  wget -q -T 5 -O /dev/null http://127.0.0.1:8080/health 2>/dev/null || continue
+  sh /silo/problems.sh
+  sleep 55
 done &
 exec /docker_start.sh
