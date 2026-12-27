@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -31,6 +32,8 @@ type crowdsec struct {
 	allowFile  string // written by setup.sh
 	settings   string // folder, see settings.go
 	metricsURL string
+
+	blocklists *blocklists
 
 	changing sync.Mutex // one change at a time
 
@@ -85,6 +88,7 @@ func (c *crowdsec) status(ctx context.Context) (*status, error) {
 	})
 	wg.Wait()
 	s.Limits, s.Blocking = c.limits(), c.blocking()
+	s.Lists, s.ListsBlocked = c.blocklists.list(), c.blocklists.blocked()
 	return &s, errors.Join(errs[:]...)
 }
 
@@ -95,12 +99,17 @@ func (c *crowdsec) do(ctx context.Context, args ...string) error {
 }
 
 // call runs cscli. While CrowdSec reloads, it takes no connections, or rejects every login for
-// a moment. Nothing was done then, so it's safe to try again.
+// a moment. Nothing was done then, so it's safe to try again. Without a connection, cscli would
+// wait for many seconds before it tries again by itself, so that doesn't get the chance.
 func (c *crowdsec) call(ctx context.Context, args ...string) ([]byte, error) {
 	for until := time.Now().Add(reloadTime); ; {
-		out, err := output(exec.CommandContext(ctx, c.cscli[0], append(slices.Clone(c.cscli[1:]), args...)...))
+		try, stop := context.WithCancel(ctx)
+		cmd := exec.CommandContext(try, c.cscli[0], append(slices.Clone(c.cscli[1:]), args...)...)
+		cmd.Stderr = &problems{stop: stop}
+		out, err := output(cmd)
+		stop()
 		if err == nil || time.Now().After(until) ||
-			!strings.Contains(err.Error(), "incorrect Username or Password") && !strings.Contains(err.Error(), "connection refused") {
+			!strings.Contains(err.Error(), "incorrect Username or Password") && !strings.Contains(err.Error(), noConnection) {
 			return out, err
 		}
 		select {
@@ -123,14 +132,32 @@ func (c *crowdsec) run(ctx context.Context, into any, args ...string) error {
 	return nil
 }
 
+const noConnection = "connection refused"
+
+// problems keeps what a program says went wrong, and stops it if it can't connect.
+type problems struct {
+	text bytes.Buffer
+	stop func()
+}
+
+func (p *problems) Write(text []byte) (int, error) {
+	n, err := p.text.Write(text)
+	if p.stop != nil && bytes.Contains(p.text.Bytes(), []byte(noConnection)) {
+		p.stop()
+	}
+	return n, err
+}
+
+func (p *problems) String() string { return p.text.String() }
+
 func output(cmd *exec.Cmd) ([]byte, error) {
+	if cmd.Stderr == nil {
+		cmd.Stderr = &problems{}
+	}
+	cmd.WaitDelay = time.Second
 	out, err := cmd.Output()
 	if err != nil {
-		var exit *exec.ExitError
-		if errors.As(err, &exit) {
-			return nil, fmt.Errorf("%s: %w: %s", cmd.Args, err, exit.Stderr)
-		}
-		return nil, fmt.Errorf("%s: %w", cmd.Args, err)
+		return nil, fmt.Errorf("%s: %w: %s", cmd.Args, err, cmd.Stderr)
 	}
 	return out, nil
 }

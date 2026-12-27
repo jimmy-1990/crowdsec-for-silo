@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -55,11 +56,16 @@ func (c *crowdsec) find(ctx context.Context, request string) (*visitor, error) {
 	if problem := refusal(""); err != nil && !errors.As(err, &problem) {
 		return nil, err
 	}
+	v.Listed = covering(never, target)
+	return v, nil
+}
+
+// covering returns the entry on the never-ban list that has all of target, or nothing.
+func covering(never []allowed, target netip.Prefix) string {
 	for _, n := range never {
-		if p, err := parseAddress(n.Address); err == nil && p.Bits() <= target.Bits() && p.Contains(a) {
-			v.Listed = n.Address
-			break
+		if p, err := parseAddress(n.Address); err == nil && p.Bits() <= target.Bits() && p.Contains(target.Addr()) {
+			return n.Address
 		}
 	}
-	return v, nil
+	return ""
 }

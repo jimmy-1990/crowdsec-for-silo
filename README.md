@@ -95,6 +95,8 @@ If you allowed changes, you can do these on the page:
 - Set how many wrong passwords lead to a ban, and how long it lasts. Whoever comes back can be
   banned for longer each time.
 - Turn blocking on and off.
+- Block everyone on a blocklist, by its link. It's downloaded again every day.
+- Check whether an address is blocked, and why.
 
 Without the plugin, there are [commands for most of these](docs/details.md#commands).
 

@@ -32,6 +32,7 @@ type change struct {
 	Seconds  int    `json:"seconds"`  // for ban and limits
 	Attempts int    `json:"attempts"` // for limits
 	Longer   *bool  `json:"longer"`   // for limits, see setLimits
+	URL      string `json:"url"`      // for list and unlist
 }
 
 // refusal is an error that the admin can do something about, so they get to see it.
@@ -60,6 +61,10 @@ func (c *crowdsec) change(ctx context.Context, want change) error {
 		err = c.allow(ctx, want.Address)
 	case "unallow":
 		err = c.unallow(ctx, want.Address)
+	case "list":
+		err = c.blocklists.add(ctx, strings.TrimSpace(want.URL))
+	case "unlist":
+		err = c.blocklists.remove(ctx, want.URL)
 	case "limits":
 		err = c.setLimits(ctx, want.Attempts, want.Seconds, want.Longer)
 	case "block":
@@ -152,7 +157,10 @@ func (c *crowdsec) allow(ctx context.Context, address string) error {
 			return err
 		}
 	}
-	return c.do(ctx, "allowlists", "add", ourList, show(target))
+	if err := c.do(ctx, "allowlists", "add", ourList, show(target)); err != nil {
+		return err
+	}
+	return c.blocklists.build(ctx)
 }
 
 // unallow takes the address the way CrowdSec lists it.
@@ -160,7 +168,10 @@ func (c *crowdsec) unallow(ctx context.Context, address string) error {
 	if _, err := parseAddress(address); err != nil {
 		return err
 	}
-	return c.do(ctx, "allowlists", "remove", ourList, address)
+	if err := c.do(ctx, "allowlists", "remove", ourList, address); err != nil {
+		return err
+	}
+	return c.blocklists.build(ctx)
 }
 
 // never lists everything that's never banned, except private addresses. If it can't read

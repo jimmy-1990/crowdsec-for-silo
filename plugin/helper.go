@@ -22,6 +22,8 @@ const byPage = "Added in Silo"
 
 var errNoCrowdSec = errors.New("CrowdSec isn't answering. If it just started, try again in a minute. Otherwise run ./check.sh in the crowdsec-for-silo folder")
 
+var errUnreadable = errors.New("The plugin can't read the helper's answer. One of them may need an update: run ./update.sh in the crowdsec-for-silo folder")
+
 // check is one line about whether everything works.
 type check struct {
 	Class string // good, bad, or empty for something to know
@@ -50,6 +52,11 @@ type overview struct {
 	Blocking     string // on, off, or empty if this page can't switch it
 	OldHelper    bool   // it's from v0.2.0, which can't make changes
 	CanFind      bool   // missing if the helper is from v0.4.0 or older
+
+	Blocklists []blocklist
+	CanList    bool // missing if the helper is from v0.5.0 or older
+	// Whether this machine blocks the lists as they are now.
+	ListsBlocked bool
 }
 
 // limits is what leads to a ban, and how long it lasts.
@@ -74,6 +81,27 @@ func (l limits) Lengths() string {
 		return fmt.Sprintf("the first ban lasts %s, and every one after that %s", length(l.Seconds), length(l.Third))
 	}
 	return fmt.Sprintf("the first ban lasts %s, the second %s, and every one after that %s", length(l.Seconds), length(l.Second), length(l.Third))
+}
+
+// blocklist is one that someone added on this page.
+type blocklist struct {
+	URL     string     `json:"url"`
+	Entries int        `json:"entries"`
+	Skipped int        `json:"skipped"`
+	Updated *time.Time `json:"updated"` // missing until the first download is done
+	Problem string     `json:"problem"` // why the last download failed
+}
+
+type helperBan struct {
+	Address  string `json:"address"`
+	Scenario string `json:"scenario"`
+	Manual   bool   `json:"manual"`
+	Seconds  int    `json:"seconds"`
+}
+
+func (b helperBan) ban() ban {
+	manual := b.Manual && b.Scenario != byPage // that says enough
+	return ban{b.Address, reason(b.Scenario), manual, time.Duration(b.Seconds) * time.Second}
 }
 
 // allowed is an address or range that's never banned.
@@ -101,18 +129,15 @@ type helperStatus struct {
 		Scenario string    `json:"scenario"`
 		Events   int       `json:"events"`
 	} `json:"alerts"`
-	Bans []struct {
-		Address  string `json:"address"`
-		Scenario string `json:"scenario"`
-		Manual   bool   `json:"manual"`
-		Seconds  int    `json:"seconds"`
-	} `json:"bans"`
-	Never        []allowed `json:"never"`
-	NeverProblem string    `json:"never_problem"`
-	Limits       *limits   `json:"limits"`
-	Blocking     string    `json:"blocking"`
-	Changes      bool      `json:"changes"`
-	CanFind      bool      `json:"can_find"`
+	Bans         []helperBan `json:"bans"`
+	Never        []allowed   `json:"never"`
+	NeverProblem string      `json:"never_problem"`
+	Limits       *limits     `json:"limits"`
+	Blocking     string      `json:"blocking"`
+	Changes      bool        `json:"changes"`
+	CanFind      bool        `json:"can_find"`
+	Lists        []blocklist `json:"lists"`
+	ListsBlocked bool        `json:"lists_blocked"`
 }
 
 // askHelper returns the HTTP status and the answer.
@@ -143,12 +168,13 @@ func (s settings) overview(ctx context.Context) (overview, error) {
 	}
 	var h helperStatus
 	if err := json.Unmarshal(body, &h); err != nil || h.Reading == nil || h.Bouncers == nil || h.Alerts == nil || h.Bans == nil {
-		return overview{}, errors.New("The plugin can't read the helper's answer. One of them may need an update: run ./update.sh in the crowdsec-for-silo folder")
+		return overview{}, errUnreadable
 	}
 	o := overview{
 		Checks: append([]check{h.reading()}, h.blocking()...),
 		Never:  h.Never, NeverProblem: h.NeverProblem, CanChange: h.Changes, OldHelper: h.Never == nil,
 		Limits: h.Limits, Blocking: h.Blocking, CanFind: h.CanFind,
+		Blocklists: h.Lists, CanList: h.Lists != nil, ListsBlocked: h.ListsBlocked,
 	}
 	for _, b := range h.Bouncers {
 		o.Blocks = o.Blocks || b.Connected
@@ -160,8 +186,7 @@ func (s settings) overview(ctx context.Context) (overview, error) {
 		o.Alerts = append(o.Alerts, alert{a.At, a.Address, reason(a.Scenario), a.Events})
 	}
 	for _, b := range h.Bans {
-		manual := b.Manual && b.Scenario != byPage // that says enough
-		o.Bans = append(o.Bans, ban{b.Address, reason(b.Scenario), manual, time.Duration(b.Seconds) * time.Second})
+		o.Bans = append(o.Bans, b.ban())
 	}
 	sortBans(o.Bans)
 	// An address can be banned more than once. The longest ban counts.

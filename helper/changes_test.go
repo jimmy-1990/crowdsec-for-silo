@@ -100,7 +100,9 @@ func TestChanges(t *testing.T) {
 
 // CrowdSec reloads after new limits. A change right after that has to work, too.
 func TestWhileReloading(t *testing.T) {
+	const waits = "connect: connection refused; 4 retries left" // cscli does, for up to 10 seconds or more
 	for problem, tries := range map[string]int{
+		waits: 3,
 		`Delete "http://crowdsec:8080/v1/decisions": API error: incorrect Username or Password`: 3,
 		"dial tcp 172.21.0.3:8080: connect: connection refused":                                 3,
 		"something else": 1,
@@ -108,6 +110,9 @@ func TestWhileReloading(t *testing.T) {
 		lines := 5
 		c, dir := fake(t, &lines)
 		script := "#!/bin/sh\ncd \"" + dir + "\"\necho x >> tries\n[ $(wc -l < tries) -ge 3 ] || { echo '" + problem + "' >&2; exit 1; }\n"
+		if problem == waits {
+			script = strings.Replace(script, "exit 1", "exec sleep 20", 1)
+		}
 		if err := os.WriteFile(filepath.Join(dir, "cscli"), []byte(script), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -173,7 +178,7 @@ func TestChangeRequests(t *testing.T) {
 		h := newHandler("right", changes, nil, func(_ context.Context, c change) error {
 			got = append(got, c)
 			return answer
-		}, nil)
+		}, nil, nil)
 		req := httptest.NewRequest("POST", "/v1/change", strings.NewReader(body))
 		req.Header.Set("Authorization", "Bearer "+key)
 		w := httptest.NewRecorder()

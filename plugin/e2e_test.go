@@ -247,6 +247,40 @@ func TestAgainstCrowdSec(t *testing.T) {
 	mustContain(t, find("aaaaaaaaaaaaaaaaaaaaaaa4"), "sees you at 203.0.113.61.")
 	mustContain(t, find("aaaaaaaaaaaaaaaaaaaaaaa5"), "Silo&#39;s log doesn&#39;t say")
 	mustContain(t, find(""), "can&#39;t be looked up")
+	link := func(action, link string) string {
+		form := url.Values{"token": {tokenOn(t, show())}, "action": {action}, "url": {link}}
+		if resp := ask("POST", "/change", form.Encode()); resp.GetStatusCode() != http.StatusSeeOther {
+			return string(resp.GetBody())
+		}
+		return show()
+	}
+	const list = "https://raw.githubusercontent.com/stamparm/ipsum/master/levels/8.txt" // a short one
+	added := link("list", list)
+	for range 4 { // a download can fail for reasons of its own
+		if !strings.Contains(added, "HTTP status") && !strings.Contains(added, "can&#39;t be reached") && !strings.Contains(added, "took too long") {
+			break
+		}
+		time.Sleep(15 * time.Second)
+		added = link("list", list)
+	}
+	mustContain(t, added, "<td>"+list+"</td>", "<td>less than a minute ago</td>", "these lists don't block anyone")
+	mustContain(t, link("list", list), "already here")
+	mustContain(t, link("list", "https://github.com/stamparm/ipsum"), "Raw", "<td>"+list+"</td>")
+	first := docker(t, "exec", helper, "sh", "-c", "grep -m 1 '^[0-9.]*$' /settings/blocklist")
+	mustContain(t, change("lookup", first), first+" is on your blocklist <code>"+list)
+	mustContain(t, change("allow", first), "Remove "+first)
+	if got := docker(t, "exec", helper, "sh", "-c", "grep -cxF "+first+" /settings/blocklist || true"); got != "0" {
+		t.Errorf("%s is never banned, but still on the blocklist", first)
+	}
+	mustContain(t, change("lookup", first), "never banned, because "+first)
+	mustContain(t, change("lookup", "203.0.113.20"), "203.0.113.20 is banned for another", "Added in Silo")
+	mustContain(t, change("ban", "2001:db8:9::5"), "<td>2001:db8:9::/64</td>")
+	mustContain(t, change("lookup", "2001:db8:9::77"), "2001:db8:9::/64 is banned for another")
+	mustContain(t, change("unban", "2001:db8:9::/64"), "Banned now: 1")
+	if page := link("unlist", list); strings.Contains(page, "<td>"+list) {
+		t.Errorf("still there:\n%s", page)
+	}
+	docker(t, "exec", helper, "sh", "-c", "! ls /settings/list-* /settings/blocklist 2>/dev/null")
 	mustContain(t, change("block", ""), "isn&#39;t running, so nothing was changed")
 	if err := os.Chmod(allowlist, 0o600); err != nil {
 		t.Fatal(err)

@@ -27,6 +27,7 @@
   label { display: grid; gap: .25rem; color: #a4a4ae; font-size: .9rem; }
   input, select, button { box-sizing: border-box; min-height: 2.5rem; padding: .4rem .75rem; border: 1px solid #4b4b55; border-radius: 4px; background: #1c1c20; color: #e8e8ec; font: inherit; }
   input { width: 18rem; max-width: 100%; }
+  input[type=url] { width: 32rem; }
   input[type=number] { width: 6rem; }
   .box { display: flex; align-items: center; min-height: 2.5rem; }
   input[type=checkbox] { width: 1.1rem; min-height: 1.1rem; margin: 0; }
@@ -61,6 +62,28 @@
       <button>Never ban {{.Address}}</button>
     </form>
     <p class="note">Only add it if it's your own. If it belongs to a reverse proxy or a VPN that others use too, all of them could guess passwords without getting banned. Many home connections get a new address now and then. If yours does, add the new one and remove this one.</p>
+{{- end}}
+  </div>
+{{- end}}
+{{- with .Lookup}}
+  <div class="status" role="status" id="found">
+{{- if .Private}}
+    {{.Address}} is a private address, so nothing here blocks it.
+{{- else if .Never}}
+    {{.Address}} is never banned, because {{.Never}} is on the never-ban list.
+{{- else if not (or .Bans .Lists)}}
+    Nothing here blocks {{.Address}}.
+{{- else}}
+{{- range .Bans}}
+    <div>{{.Address}} is banned for another {{left .Left}}: {{.Reason}}{{if .Manual}} (added by hand){{end}}.</div>
+{{- end}}
+{{- range .Lists}}
+    <div>{{$.Lookup.Address}} is on your blocklist <code>{{.}}</code>.</div>
+{{- end}}
+{{- if not (or (and .Bans $.Blocks) (and .Lists (eq $.Blocking "on")))}}
+    <p class="note">Blocking is off{{if $.Blocks}} on this machine{{end}}, so for now it isn't blocked.</p>
+{{- end}}
+    <p class="note">To let it in, add it under "Never banned".</p>
 {{- end}}
   </div>
 {{- end}}
@@ -112,7 +135,16 @@
 {{- else}}
   <p>Nobody is banned right now.</p>
 {{- end}}
-  <p class="note">Addresses from CrowdSec's community blocklist aren't listed.</p>
+  <p class="note">Addresses from CrowdSec's community blocklist{{if .Blocklists}} and your own blocklists{{end}} aren't listed.</p>
+{{- if and .CanChange .CanList}}
+  <form method="post" action="change">
+    <input type="hidden" name="token" value="{{.Token}}">
+    <input type="hidden" name="action" value="lookup">
+    <label>Is this address blocked?
+      <input name="address" type="text" required autocomplete="off" autocapitalize="off" spellcheck="false"{{if eq .Entered.Action "lookup"}} value="{{.Entered.Address}}"{{end}}></label>
+    <button>Check</button>
+  </form>
+{{- end}}
 {{- if .CanChange}}
   <form method="post" action="change">
     <input type="hidden" name="token" value="{{.Token}}">
@@ -167,6 +199,44 @@
 {{- end}}
 {{- end}}
   <p class="note">The rules never ban private addresses, such as the ones on your LAN.</p>
+{{- end}}
+{{- if .CanList}}
+{{- if or .Blocklists .CanChange}}
+  <h2>Blocklists</h2>
+{{- if .Blocklists}}
+  <div class="scroll">
+  <table>
+    <thead><tr><th>List</th><th>Entries</th><th>Updated</th>{{if .CanChange}}<th></th>{{end}}</tr></thead>
+    <tbody>
+{{- range .Blocklists}}
+      <tr><td>{{.URL}}{{if .Problem}}<br><span class="note">The last download failed: {{.Problem}}.{{if .Updated}} The old list is still used.{{end}}</span>{{end}}</td>
+      <td>{{if .Updated}}{{.Entries}}{{if .Skipped}} <span class="note">({{.Skipped}} left out)</span>{{end}}{{end}}</td>
+      <td>{{if .Updated}}{{ago .Updated}}{{else if not .Problem}}Downloading{{end}}</td>
+{{- if $.CanChange}}<td><form method="post" action="change"><input type="hidden" name="token" value="{{$.Token}}"><input type="hidden" name="action" value="unlist"><input type="hidden" name="url" value="{{.URL}}"><button aria-label="Remove the blocklist {{.URL}}">Remove</button></form></td>{{end}}</tr>
+{{- end}}
+    </tbody>
+  </table>
+  </div>
+{{- if ne .Blocking "on"}}
+  <p class="note">Blocking is off on this machine, so for now these lists don't block anyone.</p>
+{{- else if not .ListsBlocked}}
+  <p class="note">The newest version of these lists isn't in use yet. That usually takes a few seconds. If it stays like this, run <code>./update.sh</code> in the crowdsec-for-silo folder, or look at: <code>docker compose logs bouncer</code></p>
+{{- end}}
+{{- end}}
+{{- if .CanChange}}
+  <form method="post" action="change">
+    <input type="hidden" name="token" value="{{.Token}}">
+    <input type="hidden" name="action" value="list">
+    <label>Block everyone on a list
+      <input name="url" type="url" required placeholder="https://" autocomplete="off" spellcheck="false"{{if eq .Entered.Action "list"}} value="{{.Entered.URL}}"{{end}}></label>
+    <button>Add</button>
+  </form>
+  <p class="note">This takes a link to a plain list of addresses, and downloads it again every day. A good one to start with: <code>https://raw.githubusercontent.com/stamparm/ipsum/master/levels/3.txt</code>. All lists together can have 500,000 entries. Big lists often have addresses of ordinary people on them, so they can lock out someone you know. Private addresses and the ones under "Never banned" are never blocked. This only blocks at this machine's firewall, not at a proxy on another machine.</p>
+{{- end}}
+{{- end}}
+{{- else if and .CanChange .Limits}}
+  <h2>Blocklists</h2>
+  <p class="note">To block everyone on a list of addresses, first run <code>./update.sh</code> in the crowdsec-for-silo folder.</p>
 {{- end}}
 {{- with .Limits}}
   <h2>What gets banned</h2>
@@ -228,8 +298,8 @@
   // Keeps the page current, but doesn't wipe what someone is typing. Asking for the page is
   // enough to stay signed in: Silo gives plugin pages 5 minutes each time.
   const timer = setInterval(() => {
-    const typing = [...document.querySelectorAll('input[type=text], input[type=number], input[type=checkbox], select')].some(i =>
-      i === document.activeElement || (i.type === 'text' ? i.value !== '' :
+    const typing = [...document.querySelectorAll('input[type=text], input[type=url], input[type=number], input[type=checkbox], select')].some(i =>
+      i === document.activeElement || (i.type === 'text' || i.type === 'url' ? i.value !== '' :
         i.type === 'number' ? i.value !== i.defaultValue :
         i.type === 'checkbox' ? i.checked !== i.defaultChecked : !i.selectedOptions[0].defaultSelected));
     if (typing || document.getElementById('found')) fetch('status').catch(() => {}); else location.replace('status');

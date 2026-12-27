@@ -1,6 +1,7 @@
 # Details
 
 - [What gets banned](#what-gets-banned)
+- [Blocklists](#blocklists)
 - [Commands](#commands)
 - [Settings](#settings)
 - [Check it every day](#check-it-every-day)
@@ -35,6 +36,31 @@ to get around.
 These rules never ban private addresses, such as the ones in your home network.
 
 If you take part in sharing, addresses on CrowdSec's community blocklist are blocked too.
+
+## Blocklists
+
+On the page in Silo, you can add links to lists of addresses that you want to block, whether or not
+they ever try your server. If you want to try one, start small. For example, this one has about 20,000
+addresses that are on at least three other lists:
+
+```
+https://raw.githubusercontent.com/stamparm/ipsum/master/levels/3.txt
+```
+
+- **What works:** a plain list on the internet, behind an `https://` link, with one address or range per
+  line. Comments and more columns are fine.
+- **Updates:** each list is downloaded again every day. If that fails, the old copy stays and the page
+  says so.
+- **Size:** all lists together can have 500,000 entries.
+- **Who's never blocked:** private addresses, and everyone who's never banned.
+- **Where:** only at this machine's firewall, and only while blocking is on. A reverse proxy on another
+  machine doesn't get the lists.
+- **Big lists hit ordinary people**, because home and mobile addresses change hands. If someone can't
+  reach Silo, use "Is this address blocked?" on the page.
+- **Check the list's license.** Some don't allow commercial use.
+
+Lists don't go through CrowdSec, so `cscli` doesn't show them. Only new connections are blocked, so your
+server can still reach an address that's on a list.
 
 ## Commands
 
@@ -111,7 +137,8 @@ your server has no public IPv6 address, or your router blocks incoming IPv6.
 - `./check.sh` checks more than the page does, such as whether Silo sees real addresses.
 
 **How it works.** The plugin asks a small helper, which `setup.sh` starts next to CrowdSec. Silo can
-reach it, other machines can't. The helper can't use Docker or change the firewall. If you allow
+reach it, other machines can't. The helper can't use Docker or change the firewall. It downloads your
+blocklists, but only from the internet, not from your own network. If you allow
 changes, the part that does the blocking also runs while blocking is off, so that the page can turn
 it on. Until then, it adds nothing to the firewall.
 

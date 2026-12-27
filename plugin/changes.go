@@ -28,6 +28,8 @@ var done = map[string]string{
 	"limits":  "The new limits work now. Bans that were there before stay as they are.",
 	"block":   "Blocking is on now.",
 	"unblock": "Blocking is off now. Guessing is still detected.",
+	"list":    "The blocklist was added.",
+	"unlist":  "The blocklist was removed.",
 }
 
 // lengths are the choices for how long a ban lasts.
@@ -48,6 +50,8 @@ type change struct {
 	Attempts int `json:"attempts,omitempty"`
 	// Whether bans get longer for someone who comes back. Only for limits.
 	Longer *bool `json:"longer,omitempty"`
+	// The link of a blocklist.
+	URL string `json:"url,omitempty"`
 }
 
 // change does what a form on the page asks for. Then it sends the browser back to the page,
@@ -68,7 +72,15 @@ func (s *server) change(ctx context.Context, user int, req *pluginv1.HandleHTTPR
 		}
 		return s.show(ctx, user, page{Found: v})
 	}
-	want := change{form.Get("action"), strings.TrimSpace(form.Get("address")), number("seconds"), number("attempts"), nil}
+	if form.Get("action") == "lookup" {
+		address := strings.TrimSpace(form.Get("address"))
+		l, err := s.lookup(ctx, user, form.Get("token"), address)
+		if err != nil {
+			return s.show(ctx, user, page{Error: err.Error(), Entered: change{Action: "lookup", Address: address}})
+		}
+		return s.show(ctx, user, page{Lookup: l})
+	}
+	want := change{form.Get("action"), strings.TrimSpace(form.Get("address")), number("seconds"), number("attempts"), nil, strings.TrimSpace(form.Get("url"))}
 	if form.Has("can_lengthen") { // a browser leaves out a box that isn't ticked
 		longer := form.Get("longer") == "yes"
 		want.Longer = &longer
@@ -111,9 +123,44 @@ func (s *server) find(ctx context.Context, user int, token, request string) (*vi
 	}
 	var v visitor
 	if err := json.Unmarshal(answer, &v); err != nil || v.Address == "" {
-		return nil, errors.New("The plugin can't read the helper's answer. One of them may need an update: run ./update.sh in the crowdsec-for-silo folder")
+		return nil, errUnreadable
 	}
 	return &v, nil
+}
+
+// lookup says whether an address is blocked, and why. See found in helper/lookup.go.
+type lookup struct {
+	Address string
+	Private bool
+	Never   string // what makes it never banned, or empty
+	Bans    []ban
+	Lists   []string // the blocklists that have it
+}
+
+func (s *server) lookup(ctx context.Context, user int, token, address string) (*lookup, error) {
+	to, err := s.formSettings(user, token)
+	if err != nil {
+		return nil, err
+	}
+	answer, err := to.send(ctx, "lookup", http.StatusOK, map[string]string{"address": address})
+	if err != nil {
+		return nil, err
+	}
+	var f struct {
+		Address string      `json:"address"`
+		Private bool        `json:"private"`
+		Never   string      `json:"never"`
+		Bans    []helperBan `json:"bans"`
+		Lists   []string    `json:"lists"`
+	}
+	if err := json.Unmarshal(answer, &f); err != nil || f.Address == "" {
+		return nil, errUnreadable
+	}
+	l := &lookup{Address: f.Address, Private: f.Private, Never: f.Never, Lists: f.Lists}
+	for _, b := range f.Bans {
+		l.Bans = append(l.Bans, b.ban())
+	}
+	return l, nil
 }
 
 // formSettings are for a form that this user really sent from the page.

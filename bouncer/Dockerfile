@@ -20,5 +20,6 @@ RUN set -eu; \
 COPY config.yaml /etc/bouncer.yaml
 COPY ipv6.nft /etc/ipv6.nft
 COPY THIRD_PARTY_LICENSES.txt /THIRD_PARTY_LICENSES.txt
+COPY blocklist.sh /blocklist.sh
 COPY start.sh /start.sh
 ENTRYPOINT ["/start.sh"]
