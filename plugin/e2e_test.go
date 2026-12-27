@@ -81,7 +81,20 @@ func TestAgainstCrowdSec(t *testing.T) {
 	proxy := docker(t, "run", "-d", "--init", "-v", logs+":/www:ro", "--network", network, "--network-alias", "socket-proxy",
 		"busybox:1", "httpd", "-f", "-p", "2375", "-h", "/www")
 	t.Cleanup(func() { docker(t, "rm", "-f", proxy) })
-	id := docker(t, "run", "-d", "-e", "SILO_CONTAINER=silo", "-v", "/etc/crowdsec", "-v", "/var/lib/crowdsec/data", "-v", "/settings",
+	certs := t.TempDir()
+	if err := os.Chmod(certs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=api.crowdsec.net",
+		"-addext", "subjectAltName=DNS:api.crowdsec.net", "-keyout", certs+"/key.pem", "-out", certs+"/cert.pem").CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	central := docker(t, "run", "-d", "--init", "-v", certs+":/cert:ro", "-v", here+"/test/central.py:/central.py:ro",
+		"--network", network, "python:3-alpine", "python", "/central.py")
+	t.Cleanup(func() { docker(t, "rm", "-f", central) })
+	// Without its address, the name would lead to the real one whenever this doesn't run.
+	centralIP := docker(t, "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", central)
+	id := docker(t, "run", "-d", "--add-host", "api.crowdsec.net:"+centralIP, "-v", certs+"/cert.pem:/etc/ssl/certs/central.pem:ro", "-e", "SILO_CONTAINER=silo", "-v", "/etc/crowdsec", "-v", "/var/lib/crowdsec/data", "-v", "/settings",
 		"-v", here+"/crowdsec/start.sh:/silo/start.sh:ro", "-v", here+"/crowdsec/scenarios:/silo/scenarios:ro", "--entrypoint", "sh", "-p", "127.0.0.1::8080",
 		"--network", network, "--network-alias", "crowdsec", "-e", "DISABLE_ONLINE_API=true",
 		"-e", "BOUNCER_KEY_plugin="+testKey, crowdsecImage(t), "/silo/start.sh")
@@ -218,6 +231,17 @@ func TestAgainstCrowdSec(t *testing.T) {
 		t.Errorf("limits: %s", resp.GetBody())
 	}
 	mustContain(t, show(), "5 wrong passwords in quick succession from one address lead to a ban of 7 days", "Banned now: 1")
+	form.Set("token", tokenOn(t, show()))
+	form.Set("slow", "4")
+	mustContain(t, string(ask("POST", "/change", form.Encode()).GetBody()), "Choose at most 4 for that", "after more than 20 wrong")
+	form.Set("slow", "30")
+	if resp := ask("POST", "/change", form.Encode()); resp.GetStatusCode() != http.StatusSeeOther {
+		t.Errorf("slow guessing: %s", resp.GetBody())
+	}
+	mustContain(t, show(), "5 wrong passwords in quick succession", "after more than 30 wrong passwords")
+	if got := docker(t, "exec", id, "grep", "-c", "^capacity: 30$", "/etc/crowdsec/scenarios/silo-slow-bf.yaml"); got != "2" {
+		t.Errorf("%s of the 2 rules for slow guessing have the new limit", got)
+	}
 	form = url.Values{"token": {tokenOn(t, show())}, "action": {"limits"}, "attempts": {"5"}, "seconds": {"14400"},
 		"can_lengthen": {"yes"}, "longer": {"yes"}}
 	if resp := ask("POST", "/change", form.Encode()); resp.GetStatusCode() != http.StatusSeeOther {
@@ -292,6 +316,53 @@ func TestAgainstCrowdSec(t *testing.T) {
 		t.Errorf("keeps more than the page needs: %s", kept)
 	}
 	mustContain(t, change("block", ""), "isn&#39;t running, so nothing was changed")
+
+	// Sharing, with a stand-in for CrowdSec's central service.
+	until := func(what string, done func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(time.Minute); !done(); time.Sleep(time.Second) {
+			if time.Now().After(deadline) {
+				t.Fatalf("%s:\n%s", what, docker(t, "logs", "--tail", "30", id))
+			}
+		}
+	}
+	community := func() bool {
+		return strings.Contains(docker(t, "exec", id, "cscli", "decisions", "list", "--origin", "CAPI", "-o", "json"), "198.51.100.77")
+	}
+	asked := func() string { return docker(t, "logs", central) }
+	mustContain(t, show(), "Sharing is off.", "<button>Turn on sharing<")
+	if got := asked(); got != "" {
+		t.Errorf("asked the central service while sharing is off: %s", got)
+	}
+	docker(t, "pause", central)
+	mustContain(t, change("share", ""), "sharing is still off", "Sharing is off.")
+	docker(t, "unpause", central)
+	mustContain(t, change("share", ""), "Sharing is on.", "Banned now: 1", "<button>Turn off sharing<")
+	until("no community blocklist", community)
+	mustContain(t, asked(), "POST /v3/watchers\n", "GET /v3/decisions/stream")
+	restart := func() {
+		t.Helper()
+		docker(t, "restart", id)
+		until("not back", func() bool { return strings.Contains(show(), "Banned now: 1") })
+	}
+	restart()
+	mustContain(t, show(), "Sharing is on.") // though the container was made with it off, like in .env
+	if got := strings.Count(asked()+"\n", "POST /v3/watchers\n"); got != 1 {
+		t.Errorf("registered %d times", got)
+	}
+	mustContain(t, change("unshare", ""), "Sharing is off.", "Banned now: 1")
+	until("the community blocklist is still there", func() bool { return !community() })
+	before := asked()
+	restart()
+	mustContain(t, show(), "Sharing is off.")
+	if got := asked(); got != before {
+		t.Errorf("asked the central service after sharing was turned off: %s", strings.TrimPrefix(got, before))
+	}
+	mustContain(t, change("share", ""), "Sharing is on.")
+	docker(t, "exec", id, "sh", "-c", "echo on > /settings/from-env") // as if .env was changed after that
+	restart()
+	mustContain(t, show(), "Sharing is off.")
+	until("the community blocklist came back", func() bool { return !community() })
 	if err := os.Chmod(allowlist, 0o600); err != nil {
 		t.Fatal(err)
 	}

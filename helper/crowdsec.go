@@ -87,7 +87,7 @@ func (c *crowdsec) status(ctx context.Context) (*status, error) {
 		}
 	})
 	wg.Wait()
-	s.Limits, s.Blocking = c.limits(), c.blocking()
+	s.Limits, s.Blocking, s.Sharing = c.limits(), c.blocking(), c.sharing()
 	s.Lists, s.ListsBlocked = c.blocklists.list(), c.blocklists.blocked()
 	s.CanPorts, s.Ports = true, c.ports()
 	return &s, errors.Join(errs[:]...)

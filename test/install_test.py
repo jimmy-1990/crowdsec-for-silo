@@ -381,7 +381,7 @@ except urllib.error.HTTPError as e:
             self.assertTrue(self.reaches("2001:db8:79:8::a"))
             self.add_blocklist(output, link)  # for removing the plugin
         with self.subTest("other limits"):
-            self.assertEqual(self.plugin_status(output)["limits"], {"attempts": 10, "seconds": 14400, "longer": False})
+            self.assertEqual(self.plugin_status(output)["limits"], {"attempts": 10, "seconds": 14400, "slow": 20, "longer": False})
             self.assertTrue(self.plugin_change(output, action="limits", attempts=4, seconds=86400))
             time.sleep(5)  # CrowdSec follows Silo's log again a moment after it reloads
             self.guess("198.18.79.34", times=3)
@@ -416,7 +416,7 @@ except urllib.error.HTTPError as e:
             self.assertIn("NOTE  Blocking is off", self.host("./update.sh --no-pull"))
             status = self.plugin_status(output)
             self.assertEqual((status["blocking"], status["bouncers"][0]["connected"]), ("off", False))
-            self.assertEqual(status["limits"], {"attempts": 4, "seconds": 86400, "longer": False})
+            self.assertEqual(status["limits"], {"attempts": 4, "seconds": 86400, "slow": 20, "longer": False})
             self.assertTrue(self.plugin_change(output, action="block"))
             self.wait(lambda: not self.reaches("198.18.79.35"))
             self.assertIn("OK    Blocking is on", self.check())

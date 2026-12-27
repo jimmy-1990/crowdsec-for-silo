@@ -244,7 +244,8 @@
 {{- end}}
 {{- with .Limits}}
   <h2>What gets banned</h2>
-  <p>{{.Attempts}} wrong passwords in quick succession from one address lead to a ban of {{length .Seconds}}. Slow guessing does too: more than 20 that arrive faster than one every 10 minutes.</p>
+  <p>{{.Attempts}} wrong passwords in quick succession from one address lead to a ban of {{length .Seconds}}.</p>
+  <p>Someone who guesses slowly gets the same ban after more than {{or .Slow 20}} wrong passwords. One of them is forgotten every 10 minutes, so mistyping a password now and then never adds up.</p>
 {{- if .Lengths}}
   <p>Bans get longer for whoever comes back within 30 days: {{.Lengths}}.</p>
 {{- end}}
@@ -252,8 +253,12 @@
   <form method="post" action="change">
     <input type="hidden" name="token" value="{{$.Token}}">
     <input type="hidden" name="action" value="limits">
-    <label>Wrong passwords
+    <label>Wrong passwords{{if .Slow}} in quick succession{{end}}
       <input name="attempts" type="number" min="3" max="20" required value="{{.Attempts}}"></label>
+{{- if .Slow}}
+    <label>When guessing slowly, more than
+      <input name="slow" type="number" min="3" max="100" required value="{{.Slow}}"></label>
+{{- end}}
     <label>Ban for
       <select name="seconds">
 {{- $now := .Seconds}}
@@ -271,6 +276,33 @@
 {{- if .Longer}} With longer bans, someone who gets banned again within 30 days is banned for at least a day, and after that for at least a week. If you unban someone here, that ban doesn't count.
 {{- else}} To also ban whoever comes back for longer, run <code>./update.sh</code> in the crowdsec-for-silo folder.{{end}}</p>
 {{- end}}
+{{- end}}
+{{- if .Sharing}}
+  <h2>Sharing with CrowdSec</h2>
+{{- if eq .Sharing "on"}}
+  <p>Sharing is on. For each attack, CrowdSec tells its central service the attacker's address, the time and the rule that was broken. It also sends some facts about itself, such as its version. Bans that you add by hand aren't sent. In return, it gets the community blocklist: addresses that attacked others.{{if not .Blocks}} Blocking is off, so for now that list doesn't block anyone.{{end}}</p>
+{{- if .CanChange}}
+  <form method="post" action="change">
+    <input type="hidden" name="token" value="{{.Token}}">
+    <input type="hidden" name="action" value="unshare">
+    <button>Turn off sharing</button>
+  </form>
+  <p class="note">That also removes the community blocklist, so its addresses are no longer blocked. Your own blocklists and bans stay.</p>
+{{- end}}
+{{- else}}
+  <p>Sharing is off. CrowdSec doesn't tell its central service about attacks, and doesn't get the community blocklist, which has addresses that attacked others.</p>
+{{- if .CanChange}}
+  <form method="post" action="change">
+    <input type="hidden" name="token" value="{{.Token}}">
+    <input type="hidden" name="action" value="share">
+    <button>Turn on sharing</button>
+  </form>
+  <p class="note">For each attack, CrowdSec then tells its central service the attacker's address, the time and the rule that was broken. It also sends some facts about itself, such as its version. Bans that you add by hand aren't sent. In return, you get the community blocklist: addresses that attacked others, which are then blocked wherever your bans are.</p>
+{{- end}}
+{{- end}}
+{{- else if and .CanChange .Limits}}
+  <h2>Sharing with CrowdSec</h2>
+  <p class="note">To see and change this here, run <code>./update.sh</code> in the crowdsec-for-silo folder.</p>
 {{- end}}
 {{- if .OnlyBans}}
   <p class="status">To also see whether blocking is on, whether Silo's log is being read, and recent

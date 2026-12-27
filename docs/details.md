@@ -18,7 +18,9 @@
 | `silo-slow-bf` | More than 20 wrong passwords that arrive faster than one every 10 minutes |
 
 Both count per address. A ban lasts 4 hours, which is CrowdSec's default. On the page in Silo, you
-can change that, and set the first rule to between 3 and 20 wrong passwords.
+can change that, set the first rule to between 3 and 20 wrong passwords, and the second one to between
+3 and 100. For the second rule, one wrong password is forgotten every 10 minutes, so mistyping now and
+then never adds up.
 
 **Longer bans.** On the page in Silo, you can turn on longer bans for whoever comes back. Someone who's
 banned again within 30 days is then banned for a day, and after that for a week. If the normal ban
@@ -173,12 +175,22 @@ Like any Silo plugin, it runs with the same access as Silo itself.
 
 ## Privacy
 
-By default, CrowdSec registers with its central service. It may send it the address, the time and
-the rule for each attack it sees, and gets the community blocklist in return. `setup.sh` asks about
-this before CrowdSec first starts.
+By default, CrowdSec registers with its central service. It sends it the address, the time and the
+rule for each attack it sees, and gets the community blocklist in return. It also sends some facts
+about itself, such as its version and the names of its rules. Bans that you add by hand aren't sent.
+`setup.sh` asks about this before CrowdSec first starts.
 
-To turn it off later, set `DISABLE_ONLINE_API=true` in `.env`, then run `docker compose up -d`. You
-then go without the community blocklist.
+To turn this on or off later, use the page in Silo. That takes a few seconds. After turning it on, the
+community blocklist can take up to two hours to arrive. Turning it off also removes that list.
+
+Without the page, run this in the `crowdsec-for-silo` folder, with `on` or `off`:
+
+```sh
+docker compose exec crowdsec sh -c 'echo off > /settings/sharing'
+```
+
+Either way, that stays until someone changes `DISABLE_ONLINE_API` in `.env`. That's where the answer
+from `setup.sh` is.
 
 ## Limits
 

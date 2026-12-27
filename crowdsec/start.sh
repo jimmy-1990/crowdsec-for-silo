@@ -2,6 +2,8 @@
 # Starts CrowdSec with the limits from the Silo plugin's page, and applies new ones while it
 # runs. The page's helper writes them to /settings/limits. Without that file, the rules and
 # CrowdSec's 4 hours apply as they are.
+# Also turns sharing with CrowdSec's central service on and off, which the helper asks for in
+# /settings/sharing. Without that file, .env decides.
 # Also looks up the address of whoever has the page open, because Silo doesn't tell plugins, and
 # lists which containers use this machine's ports.
 set -u
@@ -12,6 +14,11 @@ config=/etc/crowdsec/config.yaml.local
 wanted=/settings/wanted
 found=/settings/found
 containers=/settings/containers
+sharing=/settings/sharing   # on or off, what the plugin wants
+shared=/settings/shared     # on or off, what it is now
+from_env=/settings/from-env # on or off, what .env said when CrowdSec last started
+main_config=/etc/crowdsec/config.yaml
+credentials=/etc/crowdsec/online_api_credentials.yaml
 marker="# Written by crowdsec-for-silo"
 
 limit() { sed -n "s/^$1=\([0-9]\{1,10\}\)$/\1/p" /tmp/limits; }
@@ -63,11 +70,12 @@ P
 
 apply() {
   cat "$limits" > /tmp/limits 2>/dev/null
-  attempts=$(limit attempts) seconds=$(limit seconds)
+  attempts=$(limit attempts) slow=$(limit slow) seconds=$(limit seconds)
   second=$(limit second) third=$(limit third) since=$(limit since)
   mkdir -p "$rules"
   cp /silo/scenarios/*.yaml "$rules/"
   [ -z "$attempts" ] || sed -i "s/^capacity: .*/capacity: $((attempts - 1))/" "$rules/silo-bf.yaml"
+  [ -z "$slow" ] || sed -i "s/^capacity: .*/capacity: $slow/" "$rules/silo-slow-bf.yaml"
   [ -n "$seconds" ] && [ -n "$third" ] && [ -n "$since" ] || second=
   if ! ours "$profiles"; then
     echo "$profiles isn't from crowdsec-for-silo, so the ban length from the plugin isn't used"
@@ -88,14 +96,54 @@ apply() {
   fi
 }
 
-# What applies now, for the page.
+capacity() { sed -n 's/^capacity: *\([0-9]*\).*/\1/p' "$rules/$1.yaml" | head -n 1; }
+
+# What applies now, for the page. attempts is the wrong password that leads to a ban, slow is
+# how many are still fine.
 report() {
-  capacity=$(sed -n 's/^capacity: *\([0-9]*\).*/\1/p' "$rules/silo-bf.yaml" | head -n 1)
   {
-    printf 'attempts=%s\nseconds=%s\n' "$((capacity + 1))" "${seconds:-14400}"
+    printf 'attempts=%s\nseconds=%s\nslow=%s\n' "$(($(capacity silo-bf) + 1))" "${seconds:-14400}" "$(capacity silo-slow-bf)"
     [ -z "$second" ] || printf 'second=%s\nthird=%s\nsince=%s\n' "$second" "$third" "$since"
   } > /settings/applied.new
   mv /settings/applied.new /settings/applied
+}
+
+# The plugin's choice stays until someone changes .env. Then that's the newer one.
+choose_sharing() {
+  case "$(echo "${DISABLE_ONLINE_API:-false}" | tr '[:upper:]' '[:lower:]')" in
+    true) now=off ;;
+    *) now=on ;;
+  esac
+  [ "$(cat "$from_env" 2>/dev/null)" = "$now" ] || rm -f "$sharing"
+  echo "$now" > "$from_env"
+  case "$(cat "$sharing" 2>/dev/null)" in
+    on) now=on DISABLE_ONLINE_API=false ;;
+    off) now=off DISABLE_ONLINE_API=true ;;
+  esac
+  export DISABLE_ONLINE_API
+  echo "$now" > "$shared"
+}
+
+# Changes CrowdSec's settings, but doesn't make it read them. It would end if it had to share
+# without being registered, so that comes first.
+switch_sharing() {
+  if [ "$1" = on ]; then
+    c=$credentials yq '.api.server.online_client = {"credentials_path": strenv(c)}' "$main_config" > /tmp/online.yaml || return 1
+    # The helper waits 8 seconds. An earlier registration is used again if it's still good.
+    code=1
+    if grep -q '^login: .' "$credentials" 2>/dev/null; then
+      timeout 4 cscli -c /tmp/online.yaml capi status >/dev/null 2>&1
+      code=$?
+    fi
+    case $code in
+      0) ;;
+      124 | 143) return 1 ;; # no answer in time
+      *) timeout 4 cscli -c /tmp/online.yaml capi register >/dev/null || return 1 ;;
+    esac
+  else
+    yq 'del(.api.server.online_client)' "$main_config" > /tmp/online.yaml || return 1
+  fi
+  cat /tmp/online.yaml > "$main_config"
 }
 
 # Finds the address that Silo logged for one request of the page. The helper can't do that,
@@ -129,6 +177,8 @@ list_containers() {
 
 apply
 report
+choose_sharing
+forget=yes # the community blocklist, if sharing is off. Otherwise it would stay for days.
 seconds_left=0
 # CrowdSec reads its settings again on this signal. While it starts, the signal would end it.
 while sleep 1; do
@@ -139,13 +189,29 @@ while sleep 1; do
     list_containers
     seconds_left=60
   fi
-  [ -e "$limits" ] || continue
-  cmp -s "$limits" /tmp/limits && continue
+  new_limits= want=$(cat "$sharing" 2>/dev/null)
+  [ ! -e "$limits" ] || cmp -s "$limits" /tmp/limits || new_limits=yes
+  case "$want" in on | off) ;; *) want=$now ;; esac
+  [ -n "$new_limits$forget" ] || [ "$want" != "$now" ] || continue
   wget -q -T 5 -O /dev/null http://127.0.0.1:8080/health 2>/dev/null || continue
-  apply
-  echo "The limits changed, reloading"
-  kill -HUP 1
-  sleep 2
-  report
+  if [ "$want" != "$now" ]; then
+    if switch_sharing "$want"; then
+      now=$want forget=yes
+    else
+      echo "Couldn't turn sharing $want"
+      echo "$now" > "$sharing" # tells the helper
+      want=
+    fi
+  fi
+  if [ -n "$new_limits" ] || [ "$(cat "$shared")" != "$now" ]; then
+    [ -z "$new_limits" ] || apply
+    echo "The settings changed, reloading"
+    kill -HUP 1
+    sleep 2
+    report
+    echo "$now" > "$shared"
+  elif [ "$now" = on ] || cscli decisions delete --origin CAPI >/dev/null 2>&1; then
+    forget=
+  fi
 done &
 exec /docker_start.sh

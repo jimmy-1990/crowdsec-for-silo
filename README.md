@@ -94,7 +94,7 @@ If you allowed changes, you can do these on the page:
 - Choose addresses that are never banned. **Find my address** looks up your own, so you don't have to.
 - Set how many wrong passwords lead to a ban, and how long it lasts. Whoever comes back can be
   banned for longer each time.
-- Turn blocking on and off.
+- Turn blocking on and off, and sharing with CrowdSec.
 - Block everyone on a blocklist, by its link. It's downloaded again every day.
 - Check whether an address is blocked, and why.
 - See which ports are open on the machine that runs Silo, and what uses them.
