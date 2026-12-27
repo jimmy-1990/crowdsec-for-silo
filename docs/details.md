@@ -177,7 +177,9 @@ what you've fixed goes away. It finds these:
 - Blocking should be on, but doesn't work.
 - CrowdSec's port is open to strangers, or your own CrowdSec settings override the ones on the page.
 
-The page never changes any of this by itself.
+The page never changes any of this by itself. If you allow changes, two of them have a button: never ban
+your proxy's address, and remove a proxy that you don't use any more. Everything else needs the command or
+the step that the page shows, because the helper has no access to Docker or to `.env`.
 
 **How it works.** The plugin asks a small helper, which `setup.sh` starts next to CrowdSec. Silo can
 reach it, other machines can't. The helper can't use Docker or change the firewall. It downloads your

@@ -99,6 +99,35 @@ func TestChanges(t *testing.T) {
 	}
 }
 
+func TestRemoveProxy(t *testing.T) {
+	const removed = "bouncers delete -- "
+	for name, c := range map[string]struct{ list, does, refused string }{
+		"old":       {`{"name":"old","last_pull":"2026-01-02T03:04:05Z"}`, removed + "old\n", ""},
+		"new":       {`{"name":"new","last_pull":null}`, removed + "new\n", ""},
+		"moved":     {`{"name":"moved","last_pull":null},{"name":"moved@192.0.2.5","last_pull":"2026-01-02T03:04:05Z"}`, removed + "moved\n", ""},
+		"--all":     {`{"name":"--all","last_pull":null}`, removed + "--all\n", ""},
+		"busy":      {`{"name":"busy","last_pull":%q}`, "", "is asking for bans"},
+		"elsewhere": {`{"name":"elsewhere","last_pull":null},{"name":"elsewhere@192.0.2.5","last_pull":%q}`, "", "is asking for bans"},
+		"cert":      {`{"name":"cert@192.0.2.5","last_pull":null}`, "", "can't be removed here"},
+		"silo":      {`{"name":"silo","last_pull":null}`, "", "can't be removed here"},
+		"gone":      {`{"name":"other","last_pull":null}`, "", "isn't on CrowdSec's list"},
+		"":          {`{"name":"other","last_pull":null}`, "", "isn't on CrowdSec's list"},
+	} {
+		lines := 5
+		cs, dir := fake(t, &lines)
+		if strings.Contains(c.list, "%q") {
+			c.list = fmt.Sprintf(c.list, time.Now().UTC().Format(time.RFC3339))
+		}
+		write(t, dir, "bouncers", "["+c.list+"]")
+		err := cs.change(t.Context(), change{Action: "unproxy", Name: name})
+		var problem refusal
+		if changed(t, dir) != c.does || c.refused == "" && err != nil ||
+			c.refused != "" && (!errors.As(err, &problem) || !strings.Contains(err.Error(), c.refused)) {
+			t.Errorf("%q: ran %q, %v", name, changed(t, dir), err)
+		}
+	}
+}
+
 // CrowdSec reloads after new limits. A change right after that has to work, too.
 func TestWhileReloading(t *testing.T) {
 	const waits = "connect: connection refused; 4 retries left" // cscli does, for up to 10 seconds or more

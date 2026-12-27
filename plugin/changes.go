@@ -31,6 +31,7 @@ var done = map[string]string{
 	"list":    "The blocklist was added.",
 	"unlist":  "The blocklist was removed.",
 	"share":   "Sharing is on now. The community blocklist can take up to two hours to arrive.",
+	"unproxy": "The proxy was removed from CrowdSec's list. Its key doesn't work any more.",
 	"unshare": "Sharing is off now. The community blocklist is removed within a minute.",
 }
 
@@ -56,6 +57,8 @@ type change struct {
 	Longer *bool `json:"longer,omitempty"`
 	// The link of a blocklist.
 	URL string `json:"url,omitempty"`
+	// The proxy to remove.
+	Name string `json:"name,omitempty"`
 }
 
 // change does what a form on the page asks for. Then it sends the browser back to the page,
@@ -85,7 +88,7 @@ func (s *server) change(ctx context.Context, user int, req *pluginv1.HandleHTTPR
 		return s.show(ctx, user, page{Lookup: l})
 	}
 	want := change{Action: form.Get("action"), Address: strings.TrimSpace(form.Get("address")), Seconds: number("seconds"),
-		Attempts: number("attempts"), URL: strings.TrimSpace(form.Get("url"))}
+		Attempts: number("attempts"), URL: strings.TrimSpace(form.Get("url")), Name: form.Get("name")}
 	if form.Has("slow") {
 		slow := number("slow")
 		want.Slow = &slow

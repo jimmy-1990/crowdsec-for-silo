@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"html"
 	"os"
 	"regexp"
 	"strings"
@@ -105,7 +106,9 @@ func TestProblemsOnThePage(t *testing.T) {
 		t.Error("the worst isn't first")
 	}
 	page = withProblems(t, `,"changes":true`, problem{"proxy-bannable", "100.64.0.9"}, problem{"wide-exception", "0.0.0.0/2"}, problem{"nobody-banned", ""})
-	mustContain(t, page, "Add 100.64.0.9 under &#34;Never banned&#34; on this page.", "Remove it under &#34;Never banned&#34; on this page.")
+	mustContain(t, page, `<input type="hidden" name="action" value="allow">
+        <input type="hidden" name="address" value="100.64.0.9">
+        <button>Never ban 100.64.0.9</button>`, "Remove it under &#34;Never banned&#34; on this page.")
 	if strings.Contains(page, command) || strings.Contains(page, "An exception covers") {
 		t.Error("shows a command for something that the page can do, or says the same thing twice")
 	}
@@ -125,8 +128,9 @@ func TestProblemsOnThePage(t *testing.T) {
 }
 
 func TestProxyProblems(t *testing.T) {
+	more := ""
 	bouncer := func(name, pulled string) string {
-		return `,"bouncers":[{"name":"` + name + `","address":"192.168.1.20","last_pull":` + pulled + `,"connected":false}]`
+		return `,"bouncers":[{"name":"` + name + `","address":"192.168.1.20","last_pull":` + pulled + `,"connected":false` + more + `}]`
 	}
 	page := withProblems(t, bouncer("proxy-192.168.1.20", at(time.Hour)))
 	mustContain(t, page, `bad">proxy-192.168.1.20 stopped asking for bans 1 h 0 min ago`, "On the proxy, run", command+"docker start crowdsec-for-silo-proxy<",
@@ -143,5 +147,25 @@ func TestProxyProblems(t *testing.T) {
 	}
 	if page = withProblems(t, bouncer("proxy-$(id)", at(time.Hour))); strings.Contains(page, command) {
 		t.Error("an odd name is in a command")
+	}
+
+	more = `,"can_remove":true`
+	const button = "<button>Remove "
+	for _, name := range []string{"web", "a <b>"} {
+		page = withProblems(t, bouncer(name, at(time.Hour))+`,"changes":true`)
+		shown := html.EscapeString(name)
+		mustContain(t, page, `<input type="hidden" name="action" value="unproxy">
+        <input type="hidden" name="name" value="`+shown+`">
+        `+button+shown+"<")
+		if strings.Contains(page, "bouncers delete") {
+			t.Error("shows a command for something that the page can do")
+		}
+	}
+	if page = withProblems(t, bouncer("web", at(time.Hour))); strings.Contains(page, button) || !strings.Contains(page, "bouncers delete web<") {
+		t.Error("changes are off, so only a command helps")
+	}
+	more = "" // a helper that doesn't know how
+	if page = withProblems(t, bouncer("web", at(time.Hour))+`,"changes":true`); strings.Contains(page, button) || !strings.Contains(page, "bouncers delete web<") {
+		t.Error("offers what the helper can't do")
 	}
 }

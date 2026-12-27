@@ -125,13 +125,15 @@ class Setup:
         """What's found. The file is what the helper reads."""
         if forget:
             self.sh("rm -f /tmp/try/log /tmp/try/read /tmp/try/id")
-        out = self.sh(f"sh /tmp/problems.sh {mode}")
+        out = self.sh(f"sh /tmp/problems.sh {mode} 2>/tmp/complaints")
+        complaints = self.sh("cat /tmp/complaints")  # they would fill CrowdSec's log
         got = out.splitlines() if mode else self.sh("cat /tmp/found").splitlines()
         passed = len(got) == len(want) and all(g == w or w.endswith("*") and g.startswith(w[:-1])
                                                for g, w in zip(got, want))
+        passed &= not complaints
         self.ok &= passed
         print(f"{'PASS' if passed else 'FAIL'}  {name}: {', '.join(got) or 'no problems'}"
-              + ("" if passed else f" (expected {', '.join(want) or 'none'})"), flush=True)
+              + ("" if passed else f" (expected {', '.join(want) or 'none'}) {complaints}"), flush=True)
 
 
 def check(s):

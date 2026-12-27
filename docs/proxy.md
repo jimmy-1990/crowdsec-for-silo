@@ -88,7 +88,9 @@ On the proxy:
 docker rm -f crowdsec-for-silo-proxy
 ```
 
-Then on Silo's machine, with the proxy's address, so that its key stops working:
+After 5 minutes, the page in Silo says that the proxy stopped asking for bans, and has a button to
+remove it. Use it, so that the proxy's key stops working. Without the page, or if you haven't allowed
+changes there, run this on Silo's machine, with the proxy's address:
 
 ```sh
 docker compose exec crowdsec cscli bouncers delete proxy-192.168.1.20

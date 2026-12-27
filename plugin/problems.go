@@ -36,6 +36,13 @@ type step struct {
 	Text    string
 	Command string
 	Link    string
+	Fix     *fix
+}
+
+// fix is a button that does it. The page sends the change to the helper.
+type fix struct {
+	Button string
+	change
 }
 
 // Someone copies these into a shell, so only names that mean nothing there are put in commands.
@@ -75,7 +82,7 @@ func (h helperStatus) troubles() []trouble {
 	}
 	if n := h.Reading.Unread; n > 0 {
 		all = append(all, trouble{"bad", fmt.Sprintf("CrowdSec didn't understand %s since it started, so it can miss password guessing. Silo's log format may have changed.", count(n, "sign-in line")),
-			[]step{{here, "./update.sh", ""}, {"If that doesn't help, this shows an example, which you can report:", "./check.sh", issuesURL}}})
+			[]step{{Text: here, Command: "./update.sh"}, {Text: "If that doesn't help, this shows an example, which you can report:", Command: "./check.sh", Link: issuesURL}}})
 	}
 	for _, b := range h.Bouncers {
 		if b.Name == "silo" || b.Connected {
@@ -92,7 +99,11 @@ func (h helperStatus) troubles() []trouble {
 			}
 			t.Steps = append(t.Steps, step{Text: "If it needs to be set up again, run this in the crowdsec-for-silo folder on Silo's machine, and then the command that it prints:", Command: "./setup.sh --proxy " + proxy})
 		}
-		if safeName.MatchString(b.Name) {
+		switch {
+		case h.Changes && b.CanRemove:
+			t.Steps = append(t.Steps, step{Text: "If you don't use it any more, remove it here. To use it again after that, you'd have to set it up again.",
+				Fix: &fix{"Remove " + b.Name, change{Action: "unproxy", Name: b.Name}}})
+		case safeName.MatchString(b.Name):
 			t.Steps = append(t.Steps, step{Text: "If you don't use it any more, run this in the crowdsec-for-silo folder on Silo's machine:",
 				Command: "docker compose exec crowdsec cscli bouncers delete " + b.Name})
 		}
@@ -105,7 +116,7 @@ func (h helperStatus) troubles() []trouble {
 func (h helperStatus) explain(p problem) trouble {
 	name, other, _ := strings.Cut(p.Detail, " ")
 	const undetected = " Nobody who guesses passwords is detected."
-	choose := step{"In the crowdsec-for-silo folder on Silo's machine, run this with your Silo container's name instead of NAME. To see all names, run docker ps.", "./setup.sh --container NAME", ""}
+	choose := step{Text: "In the crowdsec-for-silo folder on Silo's machine, run this with your Silo container's name instead of NAME. To see all names, run docker ps.", Command: "./setup.sh --container NAME"}
 	if safeName.MatchString(other) {
 		choose = step{Text: here, Command: "./setup.sh --container " + other}
 	}
@@ -146,7 +157,7 @@ func (h helperStatus) explain(p problem) trouble {
 	case "proxy-bannable":
 		t := trouble{Class: "warn", Text: fmt.Sprintf("The address of your proxy, %s, could get banned. That would shut out everyone who comes through it.", p.Detail)}
 		if h.Changes {
-			t.Steps = []step{{Text: fmt.Sprintf("Add %s under \"Never banned\" on this page.", p.Detail)}}
+			t.Steps = []step{{Fix: &fix{"Never ban " + p.Detail, change{Action: "allow", Address: p.Detail}}}}
 		} else {
 			t.Steps = []step{{Text: fmt.Sprintf("Add %s to crowdsec/parsers/silo-allowlist.yaml. Then, in the crowdsec-for-silo folder on Silo's machine, run:", p.Detail), Command: restart}}
 		}
