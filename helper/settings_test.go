@@ -116,7 +116,11 @@ func TestLongerBans(t *testing.T) {
 	}
 
 	// Later changes don't start the count over, also from a plugin that doesn't know this.
-	write(t, dir, appliedFile, strings.Replace(on.String(), fmt.Sprint(on.Since), "1700000000", 1))
+	earlier := strings.Replace(on.String(), fmt.Sprint(on.Since), "1700000000", 1)
+	write(t, dir, limitsFile, earlier)
+	if !wait(t.Context(), func() bool { return c.setting(appliedFile) == earlier }) {
+		t.Fatal("the earlier start wasn't applied")
+	}
 	for _, w := range []struct {
 		longer                 *bool
 		seconds, second, third int
