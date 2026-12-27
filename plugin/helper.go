@@ -142,6 +142,7 @@ type helperStatus struct {
 		Address   string     `json:"address"`
 		LastPull  *time.Time `json:"last_pull"`
 		Connected bool       `json:"connected"`
+		CanRemove bool       `json:"can_remove"` // missing if the helper is from v0.7.0 or older
 	} `json:"bouncers"`
 	Alerts []struct {
 		At       time.Time `json:"at"`

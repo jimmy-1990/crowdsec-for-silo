@@ -54,6 +54,8 @@ type bouncer struct {
 	Address   string     `json:"address"`
 	LastPull  *time.Time `json:"last_pull"`
 	Connected bool       `json:"connected"`
+	// Whether the plugin can remove it. Missing in helpers before v0.8.0.
+	CanRemove bool `json:"can_remove"`
 }
 
 type alert struct {
@@ -240,12 +242,14 @@ func (c *crowdsec) bouncers(ctx context.Context) ([]bouncer, error) {
 		return nil, err
 	}
 	latest := map[string]bouncer{}
+	own := map[string]bool{} // has an entry with just its name, which is the one to remove
 	for _, b := range all {
 		// A key used from a second address is listed as name@address.
 		name, _, _ := strings.Cut(b.Name, "@")
 		if name == "silo-plugin" { // the plugin's key before it used this helper
 			continue
 		}
+		own[name] = own[name] || name == b.Name
 		if old, ok := latest[name]; ok && (b.LastPull == nil || old.LastPull != nil && old.LastPull.After(*b.LastPull)) {
 			continue
 		}
@@ -253,10 +257,11 @@ func (c *crowdsec) bouncers(ctx context.Context) ([]bouncer, error) {
 		if name == ourBouncer && c.blocking() != "on" {
 			connected = false // switched off or stopped, maybe only just now
 		}
-		latest[name] = bouncer{name, b.Address, b.LastPull, connected}
+		latest[name] = bouncer{Name: name, Address: b.Address, LastPull: b.LastPull, Connected: connected}
 	}
 	found := []bouncer{}
 	for _, b := range latest {
+		b.CanRemove = own[b.Name] && b.Name != ourBouncer && !b.Connected
 		found = append(found, b)
 	}
 	slices.SortFunc(found, func(a, b bouncer) int { return cmp.Compare(a.Name, b.Name) })

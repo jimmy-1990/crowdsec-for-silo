@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -85,6 +86,7 @@ func TestChange(t *testing.T) {
 		{"unban", "2001:db8::/64", "", `{"action":"unban","address":"2001:db8::/64"}`},
 		{"allow", "203.0.113.0/24", "", `{"action":"allow","address":"203.0.113.0/24"}`},
 		{"unallow", "203.0.113.7", "", `{"action":"unallow","address":"203.0.113.7"}`},
+		{"unproxy", "", "", `{"action":"unproxy","name":"web"}`},
 	} {
 		s, got := changeable(t, 204, "")
 		token := tokenOn(t, string(get(t, s, "/status", "admin").GetBody()))
@@ -92,7 +94,11 @@ func TestChange(t *testing.T) {
 		if c.action == "limits" {
 			attempts = []string{"7"}
 		}
-		resp := post(t, s, "1", "admin", url.Values{"token": {token}, "action": {c.action}, "address": {c.address}, "seconds": {c.seconds}, "attempts": attempts})
+		var name []string
+		if c.action == "unproxy" {
+			name = []string{"web"}
+		}
+		resp := post(t, s, "1", "admin", url.Values{"token": {token}, "action": {c.action}, "address": {c.address}, "seconds": {c.seconds}, "attempts": attempts, "name": name})
 		if resp.GetStatusCode() != http.StatusSeeOther || resp.GetHeaders()["Location"] != "status?done="+c.action {
 			t.Errorf("%s: %v", c.action, resp)
 		}
@@ -108,7 +114,7 @@ func TestChange(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		mustContain(t, string(after.GetBody()), `status good" role="status">`+done[c.action])
+		mustContain(t, string(after.GetBody()), `status good" role="status">`+html.EscapeString(done[c.action]))
 	}
 }
 

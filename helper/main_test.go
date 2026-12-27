@@ -81,9 +81,9 @@ func TestStatus(t *testing.T) {
 	}
 	var got []string
 	for _, b := range s.Bouncers {
-		got = append(got, fmt.Sprint(b.Name, " ", b.Address, " ", b.Connected))
+		got = append(got, fmt.Sprint(b.Name, " ", b.Address, " ", b.Connected, " ", b.CanRemove))
 	}
-	if want := "new  false,proxy 192.0.2.5 true,silo 172.21.0.1 true"; strings.Join(got, ",") != want {
+	if want := "new  false true,proxy 192.0.2.5 true false,silo 172.21.0.1 true false"; strings.Join(got, ",") != want {
 		t.Errorf("bouncers: %q, want %q", got, want)
 	}
 	if len(s.Alerts) != 2 || s.Alerts[0].Address != "203.0.113.9" || s.Alerts[1].Events != 10 {

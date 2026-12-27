@@ -217,6 +217,45 @@ func TestAgainstCrowdSec(t *testing.T) {
 		}
 		return string(resp.GetBody())
 	}
+	// A proxy whose address could get banned, and one that isn't used any more.
+	// It needs a public address, so it gets one from the range for benchmarks, on its own network.
+	outside := fmt.Sprintf("198.%d.%d.", 18+os.Getpid()/256%2, os.Getpid()%256)
+	proxyAddress := outside + "20"
+	docker(t, "network", "create", "--internal", "--subnet", outside+"0/24", network+"-proxy")
+	t.Cleanup(func() { docker(t, "network", "rm", "-f", network+"-proxy") })
+	docker(t, "network", "connect", "--alias", "crowdsec", network+"-proxy", id)
+	t.Cleanup(func() { docker(t, "network", "disconnect", "-f", network+"-proxy", id) })
+	asProxy := func(key string) string {
+		return docker(t, "run", "--rm", "--network", network+"-proxy", "--ip", proxyAddress, "busybox:1", "sh", "-c",
+			"wget -S -q -O /dev/null --header 'X-Api-Key: "+key+"' http://crowdsec:8080/v1/decisions 2>&1 | grep -m 1 HTTP/")
+	}
+	remove := func(name string) string {
+		form := url.Values{"token": {tokenOn(t, show())}, "action": {"unproxy"}, "name": {name}}
+		if resp := ask("POST", "/change", form.Encode()); resp.GetStatusCode() != http.StatusSeeOther {
+			return string(resp.GetBody())
+		}
+		return show()
+	}
+	cscli("bouncers", "add", "web", "-k", "e2e-web-key")
+	mustContain(t, show(), "web has never connected", "<button>Remove web<")
+	if got := asProxy("e2e-web-key"); !strings.Contains(got, " 200 ") {
+		t.Fatalf("a proxy got %q", got)
+	}
+	mustContain(t, show(), "The address of your proxy, "+proxyAddress+", could get banned", "<button>Never ban "+proxyAddress+"<")
+	mustContain(t, remove("web"), "web is asking for bans, so it wasn&#39;t removed")
+	if page := change("allow", proxyAddress); strings.Contains(page, "The address of your proxy") || !strings.Contains(page, "Remove "+proxyAddress) {
+		t.Errorf("the proxy can still get banned:\n%s", page)
+	}
+	cscli("bouncers", "add", "unused", "-k", "e2e-unused-key")
+	if page := remove("unused"); strings.Contains(page, "unused has never") || !strings.Contains(page, "Blocking is on at web") {
+		t.Errorf("the wrong one was removed, or none:\n%s", page)
+	}
+	if got := asProxy("e2e-unused-key"); !strings.Contains(got, " 403 ") {
+		t.Errorf("a removed proxy got %q", got)
+	}
+	mustContain(t, remove("unused"), "isn&#39;t on CrowdSec&#39;s list")
+	cscli("bouncers", "delete", "web")
+
 	mustContain(t, show(), "198.51.100.7 <span class=\"note\">(from silo-allowlist.yaml)")
 	mustContain(t, change("unban", "203.0.113.10"), "Nobody is banned right now")
 	mustContain(t, change("ban", "203.0.113.20"), "Banned now: 1", "<td>203.0.113.20</td><td>Added in Silo</td>")

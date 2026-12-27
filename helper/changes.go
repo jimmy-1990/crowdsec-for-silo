@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -34,6 +35,7 @@ type change struct {
 	Slow     *int   `json:"slow"`     // for limits, see setLimits
 	Longer   *bool  `json:"longer"`   // for limits, see setLimits
 	URL      string `json:"url"`      // for list and unlist
+	Name     string `json:"name"`     // for unproxy
 }
 
 // refusal is an error that the admin can do something about, so they get to see it.
@@ -66,6 +68,8 @@ func (c *crowdsec) change(ctx context.Context, want change) error {
 		err = c.blocklists.add(ctx, strings.TrimSpace(want.URL))
 	case "unlist":
 		err = c.blocklists.remove(ctx, want.URL)
+	case "unproxy":
+		err = c.removeProxy(ctx, want.Name)
 	case "limits":
 		err = c.setLimits(ctx, want.Attempts, want.Seconds, want.Slow, want.Longer)
 	case "share":
@@ -80,7 +84,7 @@ func (c *crowdsec) change(ctx context.Context, want change) error {
 		return refusal("The plugin asked for something this helper doesn't know")
 	}
 	if err == nil {
-		log.Printf("done for the plugin: %s %q, %d seconds, %d attempts", want.Action, want.Address, want.Seconds, want.Attempts)
+		log.Printf("done for the plugin: %s %q, %d seconds, %d attempts", want.Action, cmp.Or(want.Address, want.Name), want.Seconds, want.Attempts)
 	}
 	return err
 }
@@ -177,6 +181,25 @@ func (c *crowdsec) unallow(ctx context.Context, address string) error {
 		return err
 	}
 	return c.blocklists.build(ctx)
+}
+
+// removeProxy makes CrowdSec forget a proxy that doesn't ask for bans any more. Its key stops
+// working.
+func (c *crowdsec) removeProxy(ctx context.Context, name string) error {
+	all, err := c.bouncers(ctx)
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(all, func(b bouncer) bool { return b.Name == name })
+	switch {
+	case i < 0:
+		return refusal(fmt.Sprintf("%q isn't on CrowdSec's list of proxies. It may have been removed already", name))
+	case all[i].Connected:
+		return refusal(fmt.Sprintf("%s is asking for bans, so it wasn't removed. Stop it on the proxy first", name))
+	case !all[i].CanRemove:
+		return refusal(fmt.Sprintf("%s can't be removed here", name))
+	}
+	return c.do(ctx, "bouncers", "delete", "--", name)
 }
 
 // never lists everything that's never banned, except private addresses. If it can't read

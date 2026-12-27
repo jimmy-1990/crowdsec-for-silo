@@ -66,7 +66,7 @@ try_guessing() {
 # The running container that is Silo, going by its image, if there's exactly one.
 other_silo() {
   wget -q -T 5 -O - "$api/containers/json" 2>/dev/null |
-    yq -p json '.[] | select(.Image | test("silo-server/silo-server([:@]|$)")) | .Names[0]' > "$state/others" 2>/dev/null
+    yq -p json -o yaml '.[] | select(.Image | test("silo-server/silo-server([:@]|$)")) | .Names[0]' > "$state/others" 2>/dev/null
   [ "$(grep -c . "$state/others")" -ne 1 ] || tr -d '/' < "$state/others"
 }
 
@@ -81,25 +81,25 @@ check_container() {
     echo "no-container $SILO_CONTAINER $(other_silo)"
     return 1
   fi
-  status=$(yq -p json '.State.Status' "$state/silo")
+  status=$(yq -p json -o yaml '.State.Status' "$state/silo")
   if [ "$status" != running ]; then
     echo "container-stopped $SILO_CONTAINER $(other_silo)"
     return 1
   fi
   # A new container has a new log.
-  id=$(yq -p json '.Id' "$state/silo")
+  id=$(yq -p json -o yaml '.Id' "$state/silo")
   if [ "$id" != "$(cat "$state/id" 2>/dev/null)" ]; then
     rm -f "$state/log" "$state/read"
     echo "$id" > "$state/id"
   fi
-  created=$(yq -p json '.Created' "$state/silo" | cut -c1-19)
-  gateways=$(yq -p json '.NetworkSettings.Networks[] | (.Gateway, .IPv6Gateway) | select(. != null and . != "")' "$state/silo" | tr '\n' ' ')
+  created=$(yq -p json -o yaml '.Created' "$state/silo" | cut -c1-19)
+  gateways=$(yq -p json -o yaml '.NetworkSettings.Networks[] | (.Gateway, .IPv6Gateway) | select(. != null and . != "")' "$state/silo" | tr '\n' ' ')
 }
 
 # CrowdSec's API must not be open to everyone. The same addresses are fine as in check.sh.
 check_api() {
   wget -q -T 5 -O - "$api/containers/json" 2>/dev/null |
-    me=$(hostname) yq -p json '.[] | select(.Id | contains(strenv(me))) | .Ports[] | select(.PrivatePort == 8080 and .PublicPort != null) | .IP + " " + .PublicPort' 2>/dev/null |
+    me=$(hostname) yq -p json -o yaml '.[] | select(.Id | contains(strenv(me))) | .Ports[] | select(.PrivatePort == 8080 and .PublicPort != null) | .IP + " " + .PublicPort' 2>/dev/null |
     while read -r address port; do
       case "$address" in
         127.*|10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*) ;;

@@ -13,6 +13,8 @@
 - **Problems in your setup**: the Silo plugin now finds them and shows them at the top of its page, each
   with a command to copy or a step to do. For example, it notices when CrowdSec watches the wrong container,
   when Silo's log settings hide what this needs, or when an exception keeps everyone from being banned.
+  If you allow changes, two of them have a button: never ban your proxy's address, and remove a proxy that
+  you don't use any more.
   `./check.sh` finds more of them too.
 - **If Silo's container gets a new name**, `./setup.sh --container NAME` now switches to it. Before, that only
   worked the first time.
