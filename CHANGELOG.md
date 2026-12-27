@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- **Jellyfin and Audiobookshelf apps**: wrong passwords there now count too. For that, Silo has to be from
+  December 2026 or newer. `./check.sh` tells you if yours is too old.
+- **Invite codes**: guessing them when signing up now counts too.
+- **Fewer wrong bans**: a sign-in that Silo refuses for another reason, such as a disabled account, no longer
+  counts as a wrong password.
+- **If your reverse proxy runs its own CrowdSec**, there's now
+  [an exception](docs/proxy.md#if-the-proxy-already-runs-crowdsec) that keeps it from banning people who just use
+  Silo.
+
+To get it, run `./update.sh`.
+
 ## v0.7.0
 
 - **Open ports**: the Silo plugin now shows which ports are open on the machine that runs Silo, and
