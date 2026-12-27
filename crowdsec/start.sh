@@ -2,7 +2,8 @@
 # Starts CrowdSec with the limits from the Silo plugin's page, and applies new ones while it
 # runs. The page's helper writes them to /settings/limits. Without that file, the rules and
 # CrowdSec's 4 hours apply as they are.
-# Also looks up the address of whoever has the page open, because Silo doesn't tell plugins.
+# Also looks up the address of whoever has the page open, because Silo doesn't tell plugins, and
+# lists which containers use this machine's ports.
 set -u
 limits=/settings/limits
 rules=/etc/crowdsec/scenarios
@@ -10,6 +11,7 @@ profiles=/etc/crowdsec/profiles.yaml.local
 config=/etc/crowdsec/config.yaml.local
 wanted=/settings/wanted
 found=/settings/found
+containers=/settings/containers
 marker="# Written by crowdsec-for-silo"
 
 limit() { sed -n "s/^$1=\([0-9]\{1,10\}\)$/\1/p" /tmp/limits; }
@@ -117,11 +119,26 @@ find_visitor() {
   mv "$found.new" "$found"
 }
 
+# Only what the page needs. Docker's answer has far more, such as every container's labels.
+list_containers() {
+  wget -q -T 5 -O - http://socket-proxy:2375/containers/json 2>/dev/null |
+    yq -p json -o json -I 0 '[.[] | {"id": .Id, "name": .Names[0], "ports": [.Ports[] | select(.PublicPort) |
+      {"address": .IP, "port": .PublicPort, "protocol": .Type}]}]' > "$containers.new" 2>/dev/null &&
+    mv "$containers.new" "$containers"
+}
+
 apply
 report
+seconds_left=0
 # CrowdSec reads its settings again on this signal. While it starts, the signal would end it.
 while sleep 1; do
   [ ! -e "$wanted" ] || find_visitor
+  if [ "$seconds_left" -gt 0 ]; then
+    seconds_left=$((seconds_left - 1))
+  else
+    list_containers
+    seconds_left=60
+  fi
   [ -e "$limits" ] || continue
   cmp -s "$limits" /tmp/limits && continue
   wget -q -T 5 -O /dev/null http://127.0.0.1:8080/health 2>/dev/null || continue

@@ -134,6 +134,10 @@ your server has no public IPv6 address, or your router blocks incoming IPv6.
   your own address but your reverse proxy's, don't add it: see [Real addresses](#real-addresses).
 - It refuses to ban private addresses, ranges, and addresses that are never banned.
 - While blocking is off and no proxy blocks either, a ban from the page is listed but blocks nobody.
+- **Open ports** shows what's open on the machine that runs Silo, and which container or service uses
+  it, up to a minute old. It can't open or close anything. An open port isn't always reachable from the
+  internet: the page can't see what your router or a firewall lets through. Ports of containers usually
+  get around the rules of `ufw`. This needs changes to be allowed or blocking to be on.
 - `./check.sh` checks more than the page does, such as whether Silo sees real addresses.
 
 **How it works.** The plugin asks a small helper, which `setup.sh` starts next to CrowdSec. Silo can
@@ -141,6 +145,10 @@ reach it, other machines can't. The helper can't use Docker or change the firewa
 blocklists, but only from the internet, not from your own network. If you allow
 changes, the part that does the blocking also runs while blocking is off, so that the page can turn
 it on. Until then, it adds nothing to the firewall.
+
+For **Open ports**, that part lists this machine's ports and the names of the services that opened
+them. It can't see the programs themselves. CrowdSec's container adds the names of your containers and
+their ports. Nothing of this leaves your machine.
 
 Silo doesn't tell plugins where a visitor comes from. For **Find my address**, the page makes a request
 to Silo, and CrowdSec's container looks up that request in Silo's log. No other website is asked.

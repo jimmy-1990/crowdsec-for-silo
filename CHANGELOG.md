@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Open ports**: the Silo plugin now shows which ports are open on the machine that runs Silo, and
+  which container or service uses each one. It only shows them.
+
+To get it, run `./update.sh`. The plugin updates itself within a day, and the connection code stays the
+same. If you haven't allowed changes from the plugin and blocking is off, also run
+`./setup.sh --changes yes`.
+
 ## v0.6.0
 
 - **Your own blocklists**: add a link to a list of addresses in the Silo plugin, and everyone on it is

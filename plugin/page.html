@@ -1,3 +1,4 @@
+{{define "user"}}{{if .By}}{{.By}}{{if .Container}} <span class="note">(container)</span>{{end}}{{else if .Container}}A container{{else}}Unknown{{end}}{{end -}}
 <!doctype html>
 <html lang="en">
 <head>
@@ -34,6 +35,9 @@
   button { background: #34343b; cursor: pointer; }
   button:hover { background: #4b4b55; }
   td button { min-height: 2rem; padding: .15rem .6rem; font-size: .9rem; }
+  .port { white-space: nowrap; }
+  details { margin: .75rem 0; }
+  summary { cursor: pointer; }
   code { padding: .1rem .3rem; border-radius: 4px; background: #26262c; overflow-wrap: anywhere; }
 </style>
 </head>
@@ -276,6 +280,45 @@
 {{- if not .CanChange}}
   <p class="status">This page only shows things. To also change things here, run {{if .OldHelper}}<code>./update.sh</code> and then {{end}}<code>./setup.sh --changes yes</code> in the crowdsec-for-silo folder. The connection code stays the same.</p>
 {{- end}}
+{{- if .CanPorts}}
+  <h2>Open ports</h2>
+{{- if .KnowsPorts}}
+{{- if .Open}}
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Port</th><th>Used by</th></tr></thead>
+    <tbody>
+{{- range .Open}}
+      <tr><td><span class="port">{{.Port}}/{{.Protocol}}</span>{{if .Addresses}} <span class="note">only at {{range $i, $a := .Addresses}}{{if $i}}, {{end}}{{$a}}{{end}}</span>{{end}}</td><td>{{template "user" .}}</td></tr>
+{{- end}}
+    </tbody>
+  </table>
+  </div>
+{{- else}}
+  <p>No port is open to other machines.</p>
+{{- end}}
+{{- if .Inside}}
+  <details>
+    <summary>{{len .Inside}} more that other machines can't reach</summary>
+    <div class="scroll">
+    <table>
+      <thead><tr><th>Port</th><th>Used by</th><th>Open to</th></tr></thead>
+      <tbody>
+{{- range .Inside}}
+        <tr><td><span class="port">{{.Port}}/{{.Protocol}}</span></td><td>{{template "user" .}}</td><td>{{if eq .Reach "containers"}}Containers on this machine{{else}}Only this machine{{end}}</td></tr>
+{{- end}}
+      </tbody>
+    </table>
+    </div>
+  </details>
+{{- end}}
+  <p class="note">This is what's open on the machine that runs Silo. It doesn't mean that the internet can reach it: this page can't see what your router or a firewall lets through. Don't count on <code>ufw</code> for containers, because their ports usually get around its rules.</p>
+{{- else if .CanChange}}
+  <p class="note">Not known yet. That takes up to a minute after a start. If it stays like this, look at: <code>docker compose logs bouncer</code></p>
+{{- else}}
+  <p class="note">To see which ports are open on this machine, run <code>./setup.sh --changes yes</code> in the crowdsec-for-silo folder.</p>
+{{- end}}
+{{- end}}
   <h2>Recent alerts</h2>
 {{- if .Alerts}}
   <div class="scroll">
@@ -295,14 +338,14 @@
 {{- end}}
 </main>
 <script nonce="{{.Nonce}}">
-  // Keeps the page current, but doesn't wipe what someone is typing. Asking for the page is
-  // enough to stay signed in: Silo gives plugin pages 5 minutes each time.
+  // Keeps the page current, but doesn't wipe what someone is typing or close what they opened.
+  // Asking for the page is enough to stay signed in: Silo gives plugin pages 5 minutes each time.
   const timer = setInterval(() => {
     const typing = [...document.querySelectorAll('input[type=text], input[type=url], input[type=number], input[type=checkbox], select')].some(i =>
       i === document.activeElement || (i.type === 'text' || i.type === 'url' ? i.value !== '' :
         i.type === 'number' ? i.value !== i.defaultValue :
         i.type === 'checkbox' ? i.checked !== i.defaultChecked : !i.selectedOptions[0].defaultSelected));
-    if (typing || document.getElementById('found')) fetch('status').catch(() => {}); else location.replace('status');
+    if (typing || document.querySelector('#found, details[open]')) fetch('status').catch(() => {}); else location.replace('status');
   }, 60000);
   addEventListener('submit', () => clearInterval(timer));
   // Silo doesn't tell plugins where a visitor comes from, but it logs that for every request,

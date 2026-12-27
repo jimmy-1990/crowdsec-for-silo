@@ -2,12 +2,15 @@
 # Starts the bouncer. Next to Silo, it follows a switch on the Silo plugin's page: the
 # helper writes "on" or "off" to /settings/blocking. Without that file, it's on.
 # While it's on, this also blocks the blocklists from that page, see blocklist.sh.
+# On or off, it lists this machine's open ports for that page, see ports.sh.
 set -eu
 switch=/settings/blocking
 state=/settings/bouncer # what it is now, or no file if this isn't running
 lists=/settings/blocklist
 applied=/settings/blocklist-applied # the first line of the one that's blocked now, or no file
 loaded=unknown # there can be one left over from a crash
+ports=/settings/ports
+listed=0 # when the ports were listed
 pid=
 
 start() {
@@ -52,13 +55,19 @@ update_lists() {
   fi
 }
 
+list_ports() {
+  [ $(($(date +%s) - listed)) -ge 60 ] || return 0
+  listed=$(date +%s)
+  /ports.sh || echo "The open ports couldn't be listed" >&2
+}
+
 if [ ! -d /settings ]; then # on a proxy
   nft -f /etc/ipv6.nft
   exec /usr/local/bin/crowdsec-firewall-bouncer -c /etc/bouncer.yaml
 fi
 
-trap 'rm -f "$state" "$applied"; stop; /blocklist.sh unload; exit 0' TERM INT
-rm -f "$state" "$applied" # left over from a crash
+trap 'rm -f "$state" "$applied" "$ports"; stop; /blocklist.sh unload; exit 0' TERM INT
+rm -f "$state" "$applied" "$ports" # left over from a crash
 now=
 while :; do
   want=on
@@ -73,6 +82,7 @@ while :; do
     exit 1 # Docker starts it again
   fi
   update_lists
+  list_ports
   sleep 2 &
   wait $! || true
 done

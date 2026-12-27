@@ -74,6 +74,10 @@ func TestAgainstCrowdSec(t *testing.T) {
 	if err := os.WriteFile(log, []byte(siloLog), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	const containers = `[{"Id":"5a", "Names":["/web"], "Labels":{"secret":"x"}, "Ports":[{"IP":"0.0.0.0","PrivatePort":80,"PublicPort":8000,"Type":"tcp"},{"PrivatePort":81,"Type":"tcp"}]}]`
+	if err := os.WriteFile(filepath.Join(logs, "containers/json"), []byte(containers), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	proxy := docker(t, "run", "-d", "--init", "-v", logs+":/www:ro", "--network", network, "--network-alias", "socket-proxy",
 		"busybox:1", "httpd", "-f", "-p", "2375", "-h", "/www")
 	t.Cleanup(func() { docker(t, "rm", "-f", proxy) })
@@ -281,6 +285,12 @@ func TestAgainstCrowdSec(t *testing.T) {
 		t.Errorf("still there:\n%s", page)
 	}
 	docker(t, "exec", helper, "sh", "-c", "! ls /settings/list-* /settings/blocklist 2>/dev/null")
+	mustContain(t, show(), "Open ports", "Not known yet")
+	docker(t, "exec", id, "sh", "-c", "echo 'port tcp 0.0.0.0 8000 /system.slice/docker.service' > /settings/ports")
+	mustContain(t, show(), "<td><span class=\"port\">8000/tcp</span></td><td>web <span class=\"note\">(container)</span></td>")
+	if kept := docker(t, "exec", id, "cat", "/settings/containers"); strings.Contains(kept, "secret") || strings.Contains(kept, "81") {
+		t.Errorf("keeps more than the page needs: %s", kept)
+	}
 	mustContain(t, change("block", ""), "isn&#39;t running, so nothing was changed")
 	if err := os.Chmod(allowlist, 0o600); err != nil {
 		t.Fatal(err)

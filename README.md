@@ -97,6 +97,7 @@ If you allowed changes, you can do these on the page:
 - Turn blocking on and off.
 - Block everyone on a blocklist, by its link. It's downloaded again every day.
 - Check whether an address is blocked, and why.
+- See which ports are open on the machine that runs Silo, and what uses them.
 
 Without the plugin, there are [commands for most of these](docs/details.md#commands).
 

@@ -233,10 +233,25 @@ func TestAllListsTogether(t *testing.T) {
 	}
 	from := site(t, c, map[string]string{"/a": twoApart.String(), "/b": strings.ReplaceAll("\n"+twoApart.String(), "\n20.", "\n30."), "/c": twoApart.String()})
 	add := func(path string) error { return c.change(t.Context(), change{Action: "list", URL: from + path}) }
-	if err := errors.Join(add("/a"), add("/c")); err != nil { // the same twice is no more
-		t.Fatal(err)
+	// On a slow machine, add doesn't wait for the end.
+	finished := func() {
+		busy := func(l blocklist) bool { return l.Updated == nil && l.Problem == "" }
+		for end := time.Now().Add(time.Minute); slices.ContainsFunc(c.blocklists.list(), busy) && time.Now().Before(end); {
+			time.Sleep(100 * time.Millisecond)
+		}
 	}
-	if err := add("/b"); err == nil || !strings.Contains(err.Error(), "500,000") {
+	for _, path := range []string{"/a", "/c"} { // the same twice is no more
+		if err := add(path); err != nil {
+			t.Fatal(err)
+		}
+		finished()
+	}
+	err := add("/b")
+	finished()
+	if l := c.blocklists.list(); err == nil && len(l) == 3 && l[2].Problem != "" {
+		err = errors.New(l[2].Problem)
+	}
+	if err == nil || !strings.Contains(err.Error(), "500,000") {
 		t.Errorf("too many: %v", err)
 	}
 }

@@ -11,12 +11,15 @@ import (
 	"time"
 )
 
-// follow changes a file the way crowdsec/start.sh and bouncer/start.sh do.
-func follow(t *testing.T, c *crowdsec, from, to string) {
+// follow changes a file the way crowdsec/start.sh and bouncer/start.sh do, until stop returns.
+func follow(t *testing.T, c *crowdsec, from, to string) (stop func()) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
-	t.Cleanup(cancel)
+	done := make(chan struct{})
+	stop = func() { cancel(); <-done }
+	t.Cleanup(stop)
 	go func() {
+		defer close(done)
 		for ctx.Err() == nil {
 			if text := c.setting(from); text != "" && text != c.setting(to) {
 				_ = c.set(to, text)
@@ -24,6 +27,7 @@ func follow(t *testing.T, c *crowdsec, from, to string) {
 			time.Sleep(20 * time.Millisecond)
 		}
 	}()
+	return stop
 }
 
 func TestLimits(t *testing.T) {
@@ -41,13 +45,14 @@ func TestLimits(t *testing.T) {
 	if err := c.change(ctx, want); !errors.As(err, &problem) || !strings.Contains(err.Error(), "doesn't use them yet") {
 		t.Errorf("CrowdSec didn't react: %v", err)
 	}
-	follow(t, c, limitsFile, appliedFile)
+	stop := follow(t, c, limitsFile, appliedFile)
 	if err := c.change(t.Context(), want); err != nil {
 		t.Error(err)
 	}
 	if s, err := c.status(t.Context()); err != nil || s.Limits == nil || *s.Limits != (limits{Attempts: 5, Seconds: 86400}) {
 		t.Errorf("afterwards: %+v, %v", s.Limits, err)
 	}
+	stop() // or it repairs the file
 	write(t, dir, appliedFile, "attempts=\nseconds=14400\n")
 	if got := c.limits(); got != nil {
 		t.Errorf("read limits from half a file: %+v", got)
