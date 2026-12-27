@@ -160,12 +160,21 @@ func TestBlocklists(t *testing.T) {
 		t.Errorf("after a broken download: %+v", l)
 	}
 
-	// Without the never-ban list, nothing may change.
+	// Without the never-ban list, nothing may change. A new list has to wait for it.
 	write(t, dir, "file", "x")
 	c.blocklists.built = ""
 	c.blocklists.follow(t.Context())
+	lists["/c"] = "203.0.113.150\n"
+	if err := change("list", "/c"); err != nil {
+		t.Error(err)
+	}
 	blocks("203.0.113.99", both[4])
 	write(t, dir, "file", `[]`)
+	c.blocklists.follow(t.Context())
+	blocks("203.0.113.99", "203.0.113.150", "203.0.113.200", both[4]) // that one isn't never banned anymore
+	if err := change("unlist", "/c"); err != nil {
+		t.Error(err)
+	}
 
 	if err := errors.Join(change("unlist", "/b"), change("unlist", "/a")); err != nil {
 		t.Fatal(err)

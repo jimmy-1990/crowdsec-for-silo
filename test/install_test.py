@@ -234,10 +234,29 @@ class Install(unittest.TestCase):
 
     def plugin_change(self, output, **change):
         """Asks the helper for a change, as the plugin does. Returns whether it was made."""
+        return self.plugin_refusal(output, **change) == ""
+
+    def plugin_refusal(self, output, **change):
+        """Asks the helper for a change, and returns why it wasn't made, or nothing."""
         url, key = re.search(r"^  (http://\S+)#(\S+?)\r?$", output, re.M).groups()
-        return "made" in self.host(
-            f"docker exec silo-stack-silo-1 wget -q -O - --header 'Authorization: Bearer {key}'"
-            f" --post-data '{json.dumps(change)}' '{url}/v1/change' && echo made || echo refused")
+        return self.host("docker exec -i silo-stack-silo-1 python -", input=f"""
+import urllib.error, urllib.request
+try:
+    urllib.request.urlopen(urllib.request.Request({url + "/v1/change"!r}, {json.dumps(change).encode()!r},
+                                                  {{"Authorization": "Bearer {key}"}}), timeout=30)
+except urllib.error.HTTPError as e:
+    print(e.code, e.read().decode())
+""").strip()
+
+    def add_blocklist(self, output, link):
+        """The list comes from the internet, so a download can fail for reasons of its own."""
+        for _ in range(5):
+            why = self.plugin_refusal(output, action="list", url=link)
+            if not re.search("HTTP status|can't be reached|took too long", why):
+                break
+            print(f"trying again in 15 seconds: {why}", flush=True)
+            time.sleep(15)
+        self.assertEqual(why, "")
 
     def plugin_find(self, output, request):
         """Asks the helper who sent this request to Silo, as the plugin does."""
@@ -329,7 +348,7 @@ class Install(unittest.TestCase):
             self.assertEqual(self.plugin_find(output, "0123456789abcdef0123456a"), "refused")
         with self.subTest("blocklists"):
             link = "https://raw.githubusercontent.com/stamparm/ipsum/master/levels/8.txt"  # a short one
-            self.assertTrue(self.plugin_change(output, action="list", url=link))
+            self.add_blocklist(output, link)
             self.wait(lambda: self.plugin_status(output)["lists_blocked"])
             self.assertGreater(self.plugin_status(output)["lists"][0]["entries"], 0)
             # As if two visitors were on that list, too. The never-ban list wins.
@@ -352,7 +371,7 @@ class Install(unittest.TestCase):
             self.assertTrue(self.plugin_change(output, action="unlist", url=link))
             self.wait(lambda: self.reaches("198.18.79.39"))
             self.assertTrue(self.reaches("2001:db8:79:8::a"))
-            self.assertTrue(self.plugin_change(output, action="list", url=link))  # for removing the plugin
+            self.add_blocklist(output, link)  # for removing the plugin
         with self.subTest("other limits"):
             self.assertEqual(self.plugin_status(output)["limits"], {"attempts": 10, "seconds": 14400, "longer": False})
             self.assertTrue(self.plugin_change(output, action="limits", attempts=4, seconds=86400))

@@ -246,7 +246,10 @@ func (b *blocklists) add(ctx context.Context, link string) error {
 		if err != nil {
 			return errors.Join(err, b.remove(ctx, link))
 		}
-		return b.build(ctx)
+		if err := b.build(ctx); err != nil { // the list is here, and follow tries again soon
+			log.Printf("blocklists: %v", err)
+		}
+		return nil
 	case <-time.After(addTime):
 		return nil // the page says that it's still being downloaded
 	}

@@ -255,7 +255,15 @@ func TestAgainstCrowdSec(t *testing.T) {
 		return show()
 	}
 	const list = "https://raw.githubusercontent.com/stamparm/ipsum/master/levels/8.txt" // a short one
-	mustContain(t, link("list", list), "<td>"+list+"</td>", "<td>less than a minute ago</td>", "these lists don't block anyone")
+	added := link("list", list)
+	for range 4 { // a download can fail for reasons of its own
+		if !strings.Contains(added, "HTTP status") && !strings.Contains(added, "can&#39;t be reached") && !strings.Contains(added, "took too long") {
+			break
+		}
+		time.Sleep(15 * time.Second)
+		added = link("list", list)
+	}
+	mustContain(t, added, "<td>"+list+"</td>", "<td>less than a minute ago</td>", "these lists don't block anyone")
 	mustContain(t, link("list", list), "already here")
 	mustContain(t, link("list", "https://github.com/stamparm/ipsum"), "Raw", "<td>"+list+"</td>")
 	first := docker(t, "exec", helper, "sh", "-c", "grep -m 1 '^[0-9.]*$' /settings/blocklist")
