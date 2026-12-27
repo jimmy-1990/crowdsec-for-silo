@@ -1,0 +1,42 @@
+# Decides which lines count as a wrong guess (silo_auth_fail).
+#
+# Since 2026-11-30, Silo writes a line for every password it refuses, with the reason, also for
+# apps that sign in the Jellyfin or Audiobookshelf way. Silo's own sign-in then writes its
+# request line too, right after it, which must not count again. The request line still counts
+# without the other one: in older versions, and when Silo turns away an address that signs in
+# too often before it looks at the password.
+name: local/silo-attempts
+description: "Recognize wrong guesses at Silo sign-ins"
+filter: "evt.Meta.service == 'silo'"
+nodes:
+  - filter: "evt.Parsed.reason in ['wrong password', 'unknown name', 'no local password', 'invalid credentials', 'too many attempts'] && evt.Parsed.overlay_peer == ''"
+    statics:
+      - meta: log_type
+        value: silo_auth_fail
+  # Refused for another reason, such as a disabled account. With overlay_peer, the address is
+  # that of a VPN's own connection, which everyone on it shares.
+  - filter: "evt.Parsed.reason in ['account disabled', 'account disabled at the directory', 'temporary password must be replaced first', 'local password sign-in turned off', 'no account on this server', 'not permitted', 'password expired at the directory', 'email held by another account', 'directory identity linked to another account', 'server busy', 'error', 'sign-in provider turned off', 'unknown or turned-off sign-in provider'] || evt.Parsed.overlay_peer != ''"
+    statics:
+      - meta: log_type
+        value: silo_auth_other
+  # Remembered for the request line that follows. CrowdSec doesn't allow a node with only a stash.
+  - filter: "evt.Meta.log_type in ['silo_auth_fail', 'silo_auth_other']"
+    stash:
+      - name: silo_refused
+        key: evt.Meta.source_ip
+        value: evt.Parsed.timestamp
+        ttl: 5m
+        size: 1000
+    statics:
+      - parsed: remembered
+        value: "yes"
+  # Was the password refused while this request ran? 2 ms for rounding.
+  - filter: "evt.Parsed.operation_id == 'login' && evt.Parsed.status in ['401', '429']"
+    statics:
+      - meta: log_type
+        expression: "let refused = GetFromStash('silo_refused', evt.Meta.source_ip); refused != '' && evt.Parsed.duration_ms != '' && date(refused) >= date(evt.Parsed.timestamp) - duration(evt.Parsed.duration_ms + 'ms') - duration('2ms') ? 'silo_auth_repeat' : 'silo_auth_fail'"
+  # Sign-up with an invite code. 422 is a wrong code, but also a password that's too short.
+  - filter: "evt.Parsed.operation_id == 'signup' && evt.Parsed.status in ['422', '429']"
+    statics:
+      - meta: log_type
+        value: silo_auth_fail

@@ -32,8 +32,9 @@ What it can do depends on how people reach your Silo from outside:
 With any proxy or tunnel, Silo has to know about it: it must be in Silo's trusted proxies
 setting.
 
-It watches Silo's own sign-in. Apps that sign in the Jellyfin or Audiobookshelf way aren't
-covered yet.
+It watches sign-ins in Silo itself, and in apps that sign in the Jellyfin or Audiobookshelf way.
+For those apps, Silo has to be from December 2026 or newer.
+[What's covered](docs/details.md#whats-covered) has the details.
 
 ## Install
 
@@ -123,7 +124,9 @@ Start with `./check.sh`. It says what's broken and usually how to fix it.
   the server, with the banned address:
   `docker compose exec crowdsec cscli decisions delete --ip 203.0.113.10`
 - **Wrong passwords don't show up.** In Silo's log settings, the level must be info or debug,
-  and `apiv2` and `apiv2 request` must not be on the quiet list.
+  and `apiv2`, `apiv2 request` and `password sign-in refused` must not be on the quiet list.
+- **Your reverse proxy has its own CrowdSec, and it bans people who just use Silo.** There's
+  [an exception for that](docs/proxy.md#if-the-proxy-already-runs-crowdsec).
 - **Everyone seems to have the same address.** Silo sees your proxy instead of your visitors. Add
   the proxy to Silo's trusted proxies.
 - **The page can't connect.** Run `./setup.sh --plugin` and paste the code again.

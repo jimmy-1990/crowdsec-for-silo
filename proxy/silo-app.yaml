@@ -1,0 +1,21 @@
+# For a reverse proxy that runs its own CrowdSec with the ready-made rules for web servers.
+#
+# Those rules take normal use of Silo for an attack: its apps make many requests in a short
+# time, and some of them are answered with "not found" or "not allowed". This leaves them out.
+# What works without signing in still counts: signing in, creating an account, resetting a
+# password. So do requests that only a scanner makes.
+#
+# Copy it to /etc/crowdsec/parsers/s02-enrich/silo-app.yaml on the proxy, change the filter if
+# needed, then restart CrowdSec. See docs/proxy.md.
+name: local/silo-app
+description: "Normal use of Silo's apps isn't an attack"
+# Which requests are for Silo: its log file or container has "silo" in the name, or its address
+# starts with "silo.".
+filter: "evt.Line.Src contains 'silo' || evt.Meta.target_fqdn startsWith 'silo.'"
+whitelist:
+  reason: "normal use of Silo's apps"
+  expression:
+    - >-
+      evt.Meta.http_path matches '(?i)^/(api|Artists|Audio|Branding|ClientLog|DisplayPreferences|Episode|Genres|Items|Library|Localization|MediaSegments|Movies|Packages|Persons|Playback|Plugins|QuickConnect|Search|Sessions|Shows|socket|socket\\.io|Studios|SyncPlay|System|UserFavoriteItems|UserItems|UserPlayedItems|Users|UserViews|Videos|assets|images|web)([/?]|$)'
+      && !(evt.Meta.http_path matches '(?i)^/(api/v2/(auth/(login|signup|demo|app-codes/redeem|grants/redeem)|password-resets|invitations)|Users/AuthenticateByName)([/?]|$)')
+      && !(evt.Meta.http_path matches '(?i)[.](php[0-9]?|phtml|aspx?|jsp|cgi|env|sql|bak)([^a-z]|$)|/[.](git|env|aws|ssh)|/wp-|/cgi-bin|[.][.]/|%2e%2e')

@@ -16,6 +16,7 @@ jobs:
       - uses: actions/checkout@v7
       - run: python3 test/setup_test.py
       - run: python3 test/run.py
+      - run: python3 test/proxy_test.py
       - run: python3 test/check_test.py
       - run: python3 test/install_test.py
       - uses: actions/setup-go@v7

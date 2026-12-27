@@ -1,15 +1,21 @@
-# Silo API v2 request lines, text (default) and JSON log formats.
-# The text pattern is anchored and matches every field up to client_ip, so a
-# value a client controls cannot smuggle in a different address.
+# Silo's API v2 request lines and its "password sign-in refused" lines, in the text (default)
+# and JSON log formats. The text patterns are anchored and match every field up to client_ip,
+# so a value a client controls cannot smuggle in a different address.
 name: local/silo-logs
 description: "Parse Silo sign-in requests"
 filter: "evt.Parsed.program == 'silo'"
 onsuccess: next_stage
+pattern_syntax:
+  SILO_REASON: '[a-z -]+'
 nodes:
   - grok:
-      pattern: '^time=%{NOTSPACE:timestamp} level=[A-Z]+ msg="apiv2 request" component=apiv2 request_id=[A-Za-z0-9._-]+ api_major=[0-9]+ operation_id=%{WORD:operation_id} method=[A-Z]+ path_pattern=[^ ]+ status=%{INT:status} status_class=[0-9a-z]+ error_code=[A-Za-z0-9_]+ auth_class=[A-Za-z0-9_]+ duration_ms=[0-9]+ body_bytes=-?[0-9]+ client_ip=%{IP:client_ip}(?: |$)'
+      pattern: '^time=%{NOTSPACE:timestamp} level=[A-Z]+ msg="apiv2 request" component=apiv2 request_id=[A-Za-z0-9._-]+ api_major=[0-9]+ operation_id=%{WORD:operation_id} method=[A-Z]+ path_pattern=[^ ]+ status=%{INT:status} status_class=[0-9a-z]+ error_code=[A-Za-z0-9_]+ auth_class=[A-Za-z0-9_]+ duration_ms=%{INT:duration_ms} body_bytes=-?[0-9]+ client_ip=%{IP:client_ip}(?: |$)'
       apply_on: message
-  - filter: "evt.Parsed.message startsWith '{' && JsonExtract(evt.Parsed.message, 'msg') == 'apiv2 request'"
+  # The fields between the reason and the address differ. One of them is the account's name.
+  - grok:
+      pattern: '^time=%{NOTSPACE:timestamp} level=[A-Z]+ msg="password sign-in refused" component=auth reason="?%{SILO_REASON:reason}"?(?: [a-z_]+=(?:"(?:[^"\\]|\\.)*"|[^ "=]*))*? client_ip=%{IP:client_ip}(?: overlay_peer=%{NOTSPACE:overlay_peer})?(?: |$)'
+      apply_on: message
+  - filter: "evt.Parsed.message startsWith '{' && JsonExtract(evt.Parsed.message, 'msg') in ['apiv2 request', 'password sign-in refused']"
     statics:
       - parsed: timestamp
         expression: JsonExtract(evt.Parsed.message, 'time')
@@ -17,6 +23,12 @@ nodes:
         expression: JsonExtract(evt.Parsed.message, 'operation_id')
       - parsed: status
         expression: JsonExtract(evt.Parsed.message, 'status')
+      - parsed: duration_ms
+        expression: JsonExtract(evt.Parsed.message, 'duration_ms')
+      - parsed: reason
+        expression: JsonExtract(evt.Parsed.message, 'reason')
+      - parsed: overlay_peer
+        expression: JsonExtract(evt.Parsed.message, 'overlay_peer')
       - parsed: client_ip
         expression: JsonExtract(evt.Parsed.message, 'client_ip')
 statics:
@@ -27,4 +39,4 @@ statics:
   - meta: source_ip
     expression: evt.Parsed.client_ip
   - meta: log_type
-    expression: "evt.Parsed.operation_id == 'login' && evt.Parsed.status in ['401', '429'] ? 'silo_auth_fail' : 'silo_request'"
+    value: silo_request

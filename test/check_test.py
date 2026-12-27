@@ -16,7 +16,7 @@ import tempfile
 import time
 import unittest
 
-from lines import CASES, line
+from lines import CASES, line, lines, refused
 from run import ROOT, docker
 
 PROJECT = f"silo-check-{os.getpid()}"
@@ -45,6 +45,12 @@ networks:
 def sign_in(**changes):
     case = CASES[0]._replace(**changes)
     return line(case, datetime.datetime.now(datetime.timezone.utc))
+
+
+def refusal(**changes):
+    """What Silo writes for a wrong password in a Jellyfin or Audiobookshelf app."""
+    case = CASES[0]._replace(**{"reason": "wrong password", **changes})
+    return refused(case, datetime.datetime.now(datetime.timezone.utc))
 
 
 class Check(unittest.TestCase):
@@ -122,12 +128,28 @@ class Check(unittest.TestCase):
             "IPv6": sign_in(ip="2001:db8::7"),
             "JSON": sign_in(fmt="json").replace("{", '{"path_pattern":"/api/v2/auth/login",', 1),
             "misleading client name": sign_in(status=200) + ' client_name="x status=401 y"',
+            "another app": refusal(),
+            "another app, JSON": refusal(fmt="json"),
+            "disabled account": refusal(reason="account disabled"),
+            "misleading name": refusal(user='x" client_ip=198.51.100.99 y'),
         }
         for name, text in good.items():
             with self.subTest(name):
                 self.silo(text)
                 self.assertCheck(0, "understands Silo's sign-in lines (checked 1 ")
         self.assertEqual(self.check("--quiet"), (0, ""))
+
+    def test_other_apps(self):
+        """Older versions of Silo don't log wrong passwords in Jellyfin and Audiobookshelf apps."""
+        note = "NOTE  Password guessing through apps that sign in the Jellyfin"
+        self.silo(sign_in())
+        self.assertCheck(0, note)
+        case = CASES[0]._replace(reason="wrong password")
+        self.silo(*lines(case, datetime.datetime.now(datetime.timezone.utc)))
+        self.assertCheck(0, "understands Silo's sign-in lines (checked 2 ")
+        self.assertNotIn(note, self.check()[1])
+        self.silo(sign_in(status=200))
+        self.assertNotIn(note, self.check()[1])
 
     def test_changed_log_format(self):
         json_line = sign_in(fmt="json").replace("{", '{"path_pattern":"/api/v2/auth/login",', 1)
@@ -139,6 +161,9 @@ class Check(unittest.TestCase):
             "JSON address renamed": json_line.replace("client_ip", "remote_ip"),
             "JSON status renamed": json_line.replace('"status"', '"code"'),
             "JSON operation renamed": json_line.replace('"login"', '"signIn"'),
+            "another app, address renamed": refusal().replace(" client_ip=", " remote_ip="),
+            "another app, new reason": refusal(reason="something new"),
+            "another app, JSON, new reason": refusal(reason="something new", fmt="json"),
         }
         for name, text in changed.items():
             with self.subTest(name):

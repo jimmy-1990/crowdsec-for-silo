@@ -54,6 +54,26 @@ again, and run the command it prints on the proxy.
 If `LAPI_ADDRESS` belongs to a VPN, the VPN has to be up before Docker starts. Otherwise CrowdSec
 can't start after a reboot.
 
+## If the proxy already runs CrowdSec
+
+Then you have a second CrowdSec, with its own rules. The usual ones for web servers take normal use of
+Silo for an attack, because its apps make many requests in a short time. People get banned for
+`http-probing` or `http-crawl-non_statics` although they did nothing wrong.
+
+[`proxy/silo-app.yaml`](../proxy/silo-app.yaml) is an exception for that. With it, scanners still count,
+and so does everything that works without signing in, such as wrong passwords and creating an account.
+Your other sites aren't affected.
+
+1. Copy the file to `/etc/crowdsec/parsers/s02-enrich/silo-app.yaml` on the proxy.
+2. It has to know which requests are for Silo. It looks for `silo` in the name of the log file or
+   container, or for an address that starts with `silo.`. If neither is true for you, change the line
+   that starts with `filter:`.
+3. Restart CrowdSec there, for example with `sudo systemctl restart crowdsec`.
+4. Unban whoever is already banned: `sudo cscli decisions delete --ip 203.0.113.10`.
+
+It's tested with CrowdSec's rules for nginx. That CrowdSec bans faster than the one here: about 6 wrong
+passwords in quick succession are enough.
+
 ## Update it
 
 `./update.sh` only updates Silo's machine. A proxy keeps working with the version it has. To update

@@ -8,6 +8,7 @@
 | `bouncer/` | The image of the bouncer, which does the blocking |
 | `helper/` | What the Silo plugin talks to |
 | `plugin/` | The Silo plugin |
+| `proxy/` | An exception for people whose reverse proxy runs its own CrowdSec |
 | `test/` | The tests |
 
 ## Tested
@@ -16,7 +17,10 @@ On every push to `main` and every pull request:
 
 - **Detection**, with made-up log lines: fast guessing (text and JSON logs) and slow guessing get
   banned, for IPv6 also when spread over a `/64`. Staying under either limit, successful sign-ins,
-  expired tokens, LAN and allowlisted addresses, and an injected address do not.
+  expired tokens, LAN and allowlisted addresses, and an injected address do not. The same for wrong
+  passwords in Jellyfin and Audiobookshelf apps, and one that Silo logs twice counts once.
+- **The exception for a proxy's own CrowdSec**, with CrowdSec's rules for nginx: normal use isn't banned,
+  wrong passwords and scanners still are.
 - **`setup.sh`, `update.sh` and `check.sh`.**
 - **The whole install**, on a fresh Docker host next to a stand-in for Silo, then guessing from
   outside over IPv4 and IPv6. The guesser gets blocked, on Docker's published ports and on the host's
@@ -29,6 +33,7 @@ By hand:
 
 - About 100,000 real Silo request lines: the text pattern matched every one.
 - Setup, detection and `check.sh` on a real Silo server.
+- What a real Silo server logs for a wrong password in its own, a Jellyfin and an Audiobookshelf app.
 - Over IPv4 with a real Silo server: blocking and unblocking on its published port, and at an Apache
   reverse proxy on another machine. On that proxy, the bouncer ran without Docker.
 - The plugin in a real Silo server.
@@ -41,12 +46,13 @@ server.
 ```sh
 python3 test/setup_test.py
 python3 test/run.py
+python3 test/proxy_test.py
 python3 test/check_test.py
 python3 test/install_test.py
 make -C plugin test e2e build
 ```
 
-The first four need Python 3.9 or newer, and all but the first need Docker. They use temporary
+The first five need Python 3.9 or newer, and all but the first need Docker. They use temporary
 containers and leave your firewall's own rules alone. The install test runs privileged containers. The
 sign-in cases are in `test/lines.py`.
 

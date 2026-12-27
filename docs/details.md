@@ -1,6 +1,7 @@
 # Details
 
 - [What gets banned](#what-gets-banned)
+- [What's covered](#whats-covered)
 - [Blocklists](#blocklists)
 - [Commands](#commands)
 - [Settings](#settings)
@@ -38,6 +39,26 @@ to get around.
 These rules never ban private addresses, such as the ones in your home network.
 
 If you take part in sharing, addresses on CrowdSec's community blocklist are blocked too.
+
+## What's covered
+
+| Way in | Does wrong guessing count? |
+|---|---|
+| Password, in Silo's website and apps | Yes |
+| Password, in Jellyfin and Audiobookshelf apps | Yes, if Silo is from December 2026 or newer |
+| Invite code, when signing up | Yes. So does a password that Silo doesn't accept there |
+| Profile PIN | No. It needs someone who's signed in, and Silo locks the PIN after a few tries |
+| Code to sign in on a TV | No. It only works once someone who's signed in approves it |
+| Sign-in links, app codes and API keys | No. They're random, and too long to guess |
+
+- **Only wrong guesses count.** If Silo refuses a sign-in for another reason, such as a disabled account,
+  or because it's too busy, nobody gets banned for it. Neither does an app whose sign-in ran out.
+- **People on a VPN that Silo is connected to**, such as Tailscale, all share one address in Silo's log.
+  If Silo's log says that a sign-in came that way, it isn't counted, because a ban would hit all of them.
+- **Scanning isn't covered**, such as someone looking for known holes. The usual rules for that also ban
+  people who just use Silo, because its apps make so many requests.
+
+If your Silo is too old to log wrong passwords in other apps, `./check.sh` says so.
 
 ## Blocklists
 
@@ -101,8 +122,8 @@ if something is broken. For cron, with your own path:
 
 Cron only tells you if it can send mail. Otherwise, run it from a monitoring tool.
 
-In Silo's log settings, keep the level at info or debug, and keep `apiv2` and `apiv2 request` off
-the quiet list. Either setting can hide the lines that this depends on.
+In Silo's log settings, keep the level at info or debug, and keep `apiv2`, `apiv2 request` and
+`password sign-in refused` off the quiet list. These settings can hide the lines that this depends on.
 
 ## Real addresses
 
@@ -202,8 +223,6 @@ from `setup.sh` is.
 - **Bans on a range that you add yourself don't fully work.** The firewall bouncer
   [can't block ranges](https://github.com/crowdsecurity/cs-firewall-bouncer/issues/396). It only
   blocks the first address, or the first `/64` for IPv6. Bans from the rules above aren't affected.
-- **Only Silo's own sign-in (API v2) is covered.** Jellyfin-compatible and Audiobookshelf sign-ins
-  aren't.
 - **Silo Direct** hasn't been tested.
 - **CrowdSec can read container details**, including environment variables. It reaches Docker
   through a proxy that only allows reading.

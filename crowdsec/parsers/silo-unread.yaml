@@ -2,7 +2,7 @@
 # gets here if that failed. Bans nobody.
 name: local/silo-unread
 description: "Count Silo sign-in lines that couldn't be read"
-filter: "evt.Parsed.program == 'silo' && evt.Parsed.message contains '/auth/login'"
+filter: "evt.Parsed.program == 'silo' && (evt.Parsed.message contains '/auth/login' || evt.Parsed.message matches '(msg=|\"msg\": *)\"password sign-in refused\"')"
 statics:
   - meta: silo_unread
     value: "yes"

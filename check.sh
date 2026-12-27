@@ -99,13 +99,20 @@ check_reading() {
   fi
 }
 
+# Silo's lines about sign-ins: requests to its own sign-in, and refused passwords, also from
+# apps that sign in the Jellyfin or Audiobookshelf way. Older versions don't write the second one.
+sign_ins() {
+  docker logs --since "$since" "$silo" 2>&1 |
+    grep -E '/auth/login|(msg=|"msg": *)"password sign-in refused"'
+}
+
 # Runs Silo's latest sign-in lines through the real parser. This raises no alerts.
 check_parsing() {
   requests=$(docker logs --since "$since" "$silo" 2>&1 | grep -c 'apiv2 request')
-  lines=$(docker logs --since "$since" "$silo" 2>&1 | grep '/auth/login' | tail -n 50 | sort -u)
+  lines=$(sign_ins | tail -n 50 | sort -u)
   if [ -z "$lines" ]; then
     if [ "$requests" -eq 0 ]; then
-      warn "Silo logged no requests in the last $since. If anyone used Silo in that time, its log settings are hiding them and nothing can be detected: the log level must be info or debug, and the quiet list must not include 'apiv2' or 'apiv2 request'."
+      warn "Silo logged no requests in the last $since. If anyone used Silo in that time, its log settings are hiding them and nothing can be detected: the log level must be info or debug, and the quiet list must not include 'apiv2', 'apiv2 request' or 'password sign-in refused'."
     else
       note "No sign-ins in the last $since, so parsing wasn't checked. Sign in with a wrong password, then run this again"
     fi
@@ -113,22 +120,31 @@ check_parsing() {
   fi
   want=$(printf '%s\n' "$lines" | grep -c '')
   result=$(printf '%s\n' "$lines" | crowdsec cscli explain -v -f - --type silo 2>&1 | awk '
-    # Was this sign-in rejected, going by the raw line? Quoted text can come from the client.
-    function rejected(raw) {
-      if (raw ~ /^\{/) return raw ~ /[{,] *"status": *"?4(01|29)"?[,}]/
-      gsub(/"([^"\\]|\\.)*"/, "", raw)
-      return raw ~ / status=4(01|29)( |$)/
+    # The status of this sign-in, going by the raw line. Quoted text can come from the client.
+    function answer(raw) {
+      if (raw ~ /^\{/) { if (!match(raw, /[{,] *"status": *"?[0-9]+/)) return 0 }
+      else { gsub(/"([^"\\]|\\.)*"/, "", raw); if (!match(raw, / status=[0-9]+/)) return 0 }
+      raw = substr(raw, RSTART, RLENGTH); sub(/.*[^0-9]/, "", raw)
+      return raw
     }
-    function finish() {
+    function finish(code) {
       if (raw == "") return
       total++
-      if (!status || !address || (rejected(raw) && !failure)) { bad++; example = raw }
+      if (raw ~ /^(time=[^ ]+ level=[A-Z]+ msg=|\{.*"msg": *)"password sign-in refused"/) {
+        refused++
+        good = address && type ~ /^silo_auth_(fail|other)$/
+      } else {
+        code = answer(raw)
+        if (code == 401) wrong++
+        good = status && address && (code !~ /^4(01|29)$/ || type ~ /^silo_auth_(fail|repeat)$/)
+      }
+      if (!good) { bad++; example = raw }
     }
-    /^line: / { finish(); raw = substr($0, 7); status = address = failure = 0; next }
+    /^line: / { finish(); raw = substr($0, 7); status = address = type = 0; next }
     /^[^a-z]*(create|update) evt\.Parsed\.status : [0-9]/ { status = 1 }
     /^[^a-z]*(create|update) evt\.Meta\.source_ip : [0-9A-Fa-f:]/ { address = 1 }
-    /^[^a-z]*(create|update) evt\.Meta\.log_type : silo_auth_fail/ { failure = 1 }
-    END { finish(); print total + 0, bad + 0; print example }')
+    /^[^a-z]*(create|update) evt\.Meta\.log_type : / { type = $NF }
+    END { finish(); print total + 0, bad + 0; print example; print (wrong && !refused) ? "old" : "" }')
   counts=$(printf '%s\n' "$result" | head -n 1)
   bad=${counts#* }
   if [ "${counts% *}" -ne "$want" ]; then
@@ -138,6 +154,8 @@ check_parsing() {
     printf '%s\n' "$result" | sed -n '2s/^/      /p'
   else
     ok "CrowdSec understands Silo's sign-in lines (checked $want from the last $since)"
+    [ "$(printf '%s\n' "$result" | sed -n 3p)" != old ] ||
+      note "Password guessing through apps that sign in the Jellyfin or Audiobookshelf way isn't noticed, because Silo doesn't log it. Update Silo. If it's up to date, take 'password sign-in refused' off the quiet list in its log settings"
   fi
 }
 
@@ -145,7 +163,7 @@ check_parsing() {
 check_addresses() {
   for gateway in $(docker inspect --format \
     '{{range .NetworkSettings.Networks}}{{.Gateway}} {{.IPv6Gateway}} {{end}}' "$silo"); do
-    if docker logs --since "$since" "$silo" 2>&1 | grep '/auth/login' |
+    if sign_ins |
       grep -qE "client_ip(=|\": *\")$(printf '%s' "$gateway" | sed 's/\./\\./g')(\"| |\$)"; then
       warn "Some sign-ins in the last $since show Docker's own address ($gateway) instead of the visitor's. Unless that was someone on this machine, guessing that way isn't detected. See docs/details.md#real-addresses"
       return
