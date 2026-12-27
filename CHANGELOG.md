@@ -1,14 +1,14 @@
 # Changelog
 
-## Unreleased
+## v0.7.0
 
 - **Open ports**: the Silo plugin now shows which ports are open on the machine that runs Silo, and
   which container or service uses each one. It only shows them.
 - **Slow guessing**: you can now also set how many wrong passwords lead to a ban when they're spread out.
-  Until now, that was always more than 20.
+  It stays at more than 20 until you change it.
 - **Sharing with CrowdSec**: the Silo plugin now shows whether CrowdSec tells its central service about
   attacks, and can turn that on and off. See [docs/details.md](docs/details.md#privacy).
-- Turning sharing off now also removes the community blocklist right away. Before, its addresses stayed
+- **Fixed**: turning sharing off now also removes the community blocklist right away. Before, its addresses stayed
   blocked until their time ran out.
 
 To get it, run `./update.sh`. The plugin updates itself within a day, and the connection code stays the
