@@ -40,6 +40,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 server = http.server.ThreadingHTTPServer(("", 443), Handler)
 context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+context.minimum_version = ssl.TLSVersion.TLSv1_2
 context.load_cert_chain("/cert/cert.pem", "/cert/key.pem")
 server.socket = context.wrap_socket(server.socket, server_side=True)
 server.serve_forever()
