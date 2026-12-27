@@ -50,6 +50,7 @@ type overview struct {
 	CanChange    bool
 	Limits       *limits
 	Blocking     string // on, off, or empty if this page can't switch it
+	Sharing      string // on, off, or empty if the helper is from v0.6.0 or older
 	OldHelper    bool   // it's from v0.2.0, which can't make changes
 	CanFind      bool   // missing if the helper is from v0.4.0 or older
 
@@ -78,6 +79,9 @@ type port struct {
 type limits struct {
 	Attempts int `json:"attempts"`
 	Seconds  int `json:"seconds"`
+	// More than this many lead to a ban if they're spread out. Missing if the helper is from
+	// v0.6.0 or older, which can't change that.
+	Slow int `json:"slow"`
 	// Whether it lasts longer for someone who comes back. Missing if the helper is from
 	// v0.4.0, which can't do that.
 	Longer *bool `json:"longer"`
@@ -149,6 +153,7 @@ type helperStatus struct {
 	NeverProblem string      `json:"never_problem"`
 	Limits       *limits     `json:"limits"`
 	Blocking     string      `json:"blocking"`
+	Sharing      string      `json:"sharing"`
 	Changes      bool        `json:"changes"`
 	CanFind      bool        `json:"can_find"`
 	Lists        []blocklist `json:"lists"`
@@ -190,7 +195,7 @@ func (s settings) overview(ctx context.Context) (overview, error) {
 	o := overview{
 		Checks: append([]check{h.reading()}, h.blocking()...),
 		Never:  h.Never, NeverProblem: h.NeverProblem, CanChange: h.Changes, OldHelper: h.Never == nil,
-		Limits: h.Limits, Blocking: h.Blocking, CanFind: h.CanFind,
+		Limits: h.Limits, Blocking: h.Blocking, Sharing: h.Sharing, CanFind: h.CanFind,
 		Blocklists: h.Lists, CanList: h.Lists != nil, ListsBlocked: h.ListsBlocked,
 		CanPorts: h.CanPorts, KnowsPorts: h.Ports != nil,
 	}

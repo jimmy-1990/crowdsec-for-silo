@@ -16,6 +16,8 @@ import (
 // bouncer/start.sh.
 const (
 	limitsFile   = "limits"   // what the plugin wants
+	sharingFile  = "sharing"  // on or off, what the plugin wants. CrowdSec puts it back if that fails.
+	sharedFile   = "shared"   // on or off, what it is now
 	appliedFile  = "applied"  // what CrowdSec uses now
 	blockingFile = "blocking" // on or off, what the plugin wants
 	bouncerFile  = "bouncer"  // on or off, what it is now. Missing if the bouncer isn't running.
@@ -25,16 +27,19 @@ const (
 
 const (
 	minAttempts = 3
-	maxAttempts = 20 // with more, the rule for slow guessing would ban first
+	maxAttempts = 20
+	maxSlow     = 100
 	minBan      = 60 * 60
 	day         = 24 * 60 * 60
 )
 
 // limits is what leads to a ban, and how long it lasts.
 type limits struct {
-	Attempts int  `json:"attempts"`
-	Seconds  int  `json:"seconds"`
-	Longer   bool `json:"longer"` // whether it lasts longer for someone who comes back
+	Attempts int `json:"attempts"`
+	Seconds  int `json:"seconds"`
+	// More than this many lead to a ban if they're spread out. 0 if CrowdSec hasn't said it.
+	Slow   int  `json:"slow,omitempty"`
+	Longer bool `json:"longer"` // whether it lasts longer for someone who comes back
 	// How long the second ban lasts, and all after that.
 	Second int `json:"second,omitempty"`
 	Third  int `json:"third,omitempty"`
@@ -44,13 +49,16 @@ type limits struct {
 
 func (l limits) String() string {
 	text := fmt.Sprintf("attempts=%d\nseconds=%d\n", l.Attempts, l.Seconds)
+	if l.Slow > 0 {
+		text += fmt.Sprintf("slow=%d\n", l.Slow)
+	}
 	if l.Longer {
 		text += fmt.Sprintf("second=%d\nthird=%d\nsince=%d\n", l.Second, l.Third, l.Since)
 	}
 	return text
 }
 
-var limitsFormat = regexp.MustCompile(`^attempts=(\d{1,8})\nseconds=(\d{1,8})\n(?:second=(\d{1,8})\nthird=(\d{1,8})\nsince=(\d{1,10})\n)?$`)
+var limitsFormat = regexp.MustCompile(`^attempts=(\d{1,8})\nseconds=(\d{1,8})\n(?:slow=(\d{1,8})\n)?(?:second=(\d{1,8})\nthird=(\d{1,8})\nsince=(\d{1,10})\n)?$`)
 
 // limits returns what applies now, or nil if CrowdSec hasn't said it yet.
 func (c *crowdsec) limits() *limits {
@@ -59,7 +67,7 @@ func (c *crowdsec) limits() *limits {
 		return nil
 	}
 	number := func(i int) int { n, _ := strconv.Atoi(found[i]); return n }
-	return &limits{number(1), number(2), found[5] != "", number(3), number(4), int64(number(5))}
+	return &limits{number(1), number(2), number(3), found[6] != "", number(4), number(5), int64(number(6))}
 }
 
 // lengthen sets how long the next bans last: a day, then a week. They're never shorter than
@@ -72,9 +80,9 @@ func (l *limits) lengthen(since int64) {
 	}
 }
 
-// setLimits leaves longer bans as they are if longer is nil. Plugins before v0.5.0 don't
-// know about them.
-func (c *crowdsec) setLimits(ctx context.Context, attempts, seconds int, longer *bool) error {
+// setLimits leaves the limit for slow guessing and longer bans as they are if they're nil.
+// Plugins before v0.7.0 and v0.5.0 don't know about them.
+func (c *crowdsec) setLimits(ctx context.Context, attempts, seconds int, slow *int, longer *bool) error {
 	want := limits{Attempts: attempts, Seconds: seconds}
 	if want.Attempts < minAttempts || want.Attempts > maxAttempts {
 		return refusal(fmt.Sprintf("Choose from %d to %d wrong passwords", minAttempts, maxAttempts))
@@ -83,6 +91,18 @@ func (c *crowdsec) setLimits(ctx context.Context, attempts, seconds int, longer 
 		return refusal("A ban can last from an hour to a year")
 	}
 	now := c.limits()
+	if now != nil {
+		want.Slow = now.Slow
+	}
+	if slow != nil {
+		if *slow < minAttempts || *slow > maxSlow {
+			return refusal(fmt.Sprintf("Choose from %d to %d wrong passwords for slow guessing", minAttempts, maxSlow))
+		}
+		want.Slow = *slow
+	}
+	if want.Slow > 0 && want.Attempts > want.Slow {
+		return refusal(fmt.Sprintf("Spread out, more than %d wrong passwords lead to a ban, so in quick succession it can't take %d. Choose at most %d for that", want.Slow, want.Attempts, want.Slow))
+	}
 	switch on := now != nil && now.Longer; {
 	case on && (longer == nil || *longer):
 		want.lengthen(now.Since)
@@ -94,6 +114,34 @@ func (c *crowdsec) setLimits(ctx context.Context, attempts, seconds int, longer 
 	}
 	if !wait(ctx, func() bool { return c.setting(appliedFile) == want.String() }) {
 		return refusal("The new limits were saved, but CrowdSec doesn't use them yet. If this page still shows the old ones in a minute, look at: docker compose logs crowdsec")
+	}
+	return nil
+}
+
+// sharing is on, off, or empty if CrowdSec hasn't said it yet.
+func (c *crowdsec) sharing() string {
+	return strings.TrimSpace(c.setting(sharedFile))
+}
+
+func (c *crowdsec) setSharing(ctx context.Context, want string) error {
+	if c.sharing() == "" {
+		return refusal("CrowdSec hasn't started yet, so nothing was changed. Try again in a minute")
+	}
+	if err := c.set(sharingFile, want+"\n"); err != nil {
+		return err
+	}
+	failed := false
+	if !wait(ctx, func() bool {
+		failed = strings.TrimSpace(c.setting(sharingFile)) != want
+		return failed || c.sharing() == want
+	}) {
+		return refusal("That was saved, but CrowdSec doesn't use it yet. If this page doesn't show it in a minute, look at: docker compose logs crowdsec")
+	}
+	switch {
+	case failed && want == "on":
+		return refusal("CrowdSec's central service can't be reached, so sharing is still off. Try again later")
+	case failed:
+		return refusal("CrowdSec's settings can't be changed, so sharing is still on. Look at: docker compose logs crowdsec")
 	}
 	return nil
 }

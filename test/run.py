@@ -112,6 +112,36 @@ def check(rules, banned):
     return ok
 
 
+def set_limits(container, limits):
+    """Like the plugin's helper."""
+    docker("exec", "-i", container, "sh", "-c", "cat > /settings/limits", input=limits)
+    for _ in range(60):
+        if docker("exec", container, "sh", "-c", "cat /settings/applied") == limits:
+            break
+        time.sleep(1)
+    else:
+        raise RuntimeError("CrowdSec did not apply the new limits")
+    wait_ready(container)
+
+
+def check_slow(container):
+    """A lower limit for slow guessing, set in the plugin."""
+    docker("exec", container, "cscli", "decisions", "delete", "--all")
+    set_limits(container, "attempts=5\nseconds=14400\nslow=5\n")
+    over = Case("more than 5", "198.51.100.30", 9, gap=120)
+    six = Case("more than 5, IPv6", "2001:db8:a::7", 9, gap=120)
+    under = Case("5", "198.51.100.31", 5, gap=120)
+    read(container, replay_log([over, six, under]))
+    alerts = json.loads(docker("exec", container, "cscli", "decisions", "list", "-o", "json")) or []
+    got = {ban["value"]: ban["scenario"].removeprefix("local/") for alert in alerts for ban in alert["decisions"]}
+    ok = True
+    for case, want in ((over, "silo-slow-bf"), (six, "silo-slow-bf-ipv6"), (under, None)):
+        rule = got.get(case.sources().pop())
+        ok &= rule == want
+        print(f"{'PASS' if rule == want else 'FAIL'}  slow guessing with another limit, {case.name}: {rule or 'not banned'}")
+    return ok
+
+
 def check_longer(container):
     """Ban the same addresses again and again, with longer bans turned on in the plugin."""
     def cscli(*args):
@@ -122,13 +152,7 @@ def check_longer(container):
     unbanned = Case("unbanned on the page after the second ban", "198.51.100.11", 12)
     old = Case("banned before it was turned on", "203.0.113.10", 12)
     cscli("decisions", "delete", "--all")
-    limits = f"attempts=10\nseconds=14400\nsecond=86400\nthird=604800\nsince={int(time.time()) + 1}\n"
-    docker("exec", "-i", container, "sh", "-c", "cat > /settings/limits", input=limits)
-    for _ in range(60):
-        if docker("exec", container, "sh", "-c", "cat /settings/applied") == limits:
-            break
-        time.sleep(1)
-    wait_ready(container)
+    set_limits(container, f"attempts=10\nseconds=14400\nslow=20\nsecond=86400\nthird=604800\nsince={int(time.time()) + 1}\n")
     got = {}
     for turn in range(4):
         for _ in range(2):  # while a ban runs, there's no second one that would count
@@ -162,7 +186,8 @@ def test(folder):
     try:
         wait_ready(container)
         ok = check(*replay(container))
-        return 0 if check_longer(container) and ok else 1
+        ok &= check_longer(container)
+        return 0 if check_slow(container) and ok else 1
     except Exception:
         logs = subprocess.run(["docker", "logs", "--tail", "40", container],
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)

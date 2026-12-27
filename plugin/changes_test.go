@@ -79,6 +79,8 @@ func TestChange(t *testing.T) {
 		{"limits", "", "3600", `{"action":"limits","seconds":3600,"attempts":7}`},
 		{"block", "", "", `{"action":"block"}`},
 		{"unblock", "", "", `{"action":"unblock"}`},
+		{"share", "", "", `{"action":"share"}`},
+		{"unshare", "", "", `{"action":"unshare"}`},
 		{"ban", " 203.0.113.50 ", "86400", `{"action":"ban","address":"203.0.113.50","seconds":86400}`},
 		{"unban", "2001:db8::/64", "", `{"action":"unban","address":"2001:db8::/64"}`},
 		{"allow", "203.0.113.0/24", "", `{"action":"allow","address":"203.0.113.0/24"}`},
@@ -107,6 +109,37 @@ func TestChange(t *testing.T) {
 			t.Fatal(err)
 		}
 		mustContain(t, string(after.GetBody()), `status good" role="status">`+done[c.action])
+	}
+}
+
+func TestSlowGuessing(t *testing.T) {
+	old := helperPage(t, 200, fmt.Sprintf(editable, "", true))
+	mustContain(t, old, "after more than 20 wrong passwords", "<label>Wrong passwords\n")
+	if strings.Contains(old, `name="slow"`) {
+		t.Error("offers a limit that the helper doesn't know")
+	}
+	page := helperPage(t, 200, strings.Replace(fmt.Sprintf(editable, "", true), `"seconds":14400}`, `"seconds":14400,"slow":35}`, 1))
+	mustContain(t, page, "after more than 35 wrong passwords", `name="slow" type="number" min="3" max="100" required value="35"`)
+	for entered, sent := range map[string]string{"30": "30", "": "0"} { // the helper refuses 0
+		s, got := changeable(t, 204, "")
+		post(t, s, "1", "admin", url.Values{"token": {tokenOn(t, string(get(t, s, "/status", "admin").GetBody()))}, "action": {"limits"},
+			"attempts": {"7"}, "seconds": {"14400"}, "slow": {entered}})
+		if len(*got) != 1 || (*got)[0] != `{"action":"limits","seconds":14400,"attempts":7,"slow":`+sent+`}` {
+			t.Errorf("%q: sent %q", entered, *got)
+		}
+	}
+}
+
+func TestSharing(t *testing.T) {
+	show := func(sharing string, changes bool) string {
+		return helperPage(t, 200, strings.Replace(fmt.Sprintf(editable, "", changes), `"blocking":"off"`, `"blocking":"off"`+sharing, 1))
+	}
+	mustContain(t, show(`,"sharing":"on"`, true), "Sharing is on.", "that list doesn't block anyone", "<button>Turn off sharing<")
+	mustContain(t, show(`,"sharing":"off"`, true), "Sharing is off.", "<button>Turn on sharing<")
+	mustContain(t, show("", true), "To see and change this here, run <code>./update.sh")
+	mustContain(t, show(`,"sharing":"on"`, false), "Sharing is on.")
+	if page := show("", false); strings.Contains(page, "Sharing") {
+		t.Error("says something about sharing that it doesn't know")
 	}
 }
 

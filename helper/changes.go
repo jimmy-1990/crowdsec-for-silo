@@ -31,6 +31,7 @@ type change struct {
 	Address  string `json:"address"`
 	Seconds  int    `json:"seconds"`  // for ban and limits
 	Attempts int    `json:"attempts"` // for limits
+	Slow     *int   `json:"slow"`     // for limits, see setLimits
 	Longer   *bool  `json:"longer"`   // for limits, see setLimits
 	URL      string `json:"url"`      // for list and unlist
 }
@@ -66,7 +67,11 @@ func (c *crowdsec) change(ctx context.Context, want change) error {
 	case "unlist":
 		err = c.blocklists.remove(ctx, want.URL)
 	case "limits":
-		err = c.setLimits(ctx, want.Attempts, want.Seconds, want.Longer)
+		err = c.setLimits(ctx, want.Attempts, want.Seconds, want.Slow, want.Longer)
+	case "share":
+		err = c.setSharing(ctx, "on")
+	case "unshare":
+		err = c.setSharing(ctx, "off")
 	case "block":
 		err = c.setBlocking(ctx, "on")
 	case "unblock":

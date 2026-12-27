@@ -36,7 +36,7 @@ func TestLimits(t *testing.T) {
 	if s, err := c.status(t.Context()); err != nil || s.Limits != nil {
 		t.Errorf("before CrowdSec has started: %+v, %v", s.Limits, err)
 	}
-	write(t, dir, appliedFile, "attempts=10\nseconds=14400\n")
+	write(t, dir, appliedFile, "attempts=10\nseconds=14400\nslow=20\n")
 	want := change{Action: "limits", Attempts: 5, Seconds: 86400}
 
 	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
@@ -49,8 +49,31 @@ func TestLimits(t *testing.T) {
 	if err := c.change(t.Context(), want); err != nil {
 		t.Error(err)
 	}
-	if s, err := c.status(t.Context()); err != nil || s.Limits == nil || *s.Limits != (limits{Attempts: 5, Seconds: 86400}) {
+	if s, err := c.status(t.Context()); err != nil || s.Limits == nil || *s.Limits != (limits{Attempts: 5, Seconds: 86400, Slow: 20}) {
 		t.Errorf("afterwards: %+v, %v", s.Limits, err)
+	}
+	for _, w := range []struct {
+		attempts, slow int // 0 is from a plugin that doesn't know it
+		problem        string
+	}{
+		{8, 8, ""}, {9, 0, "at most 8"}, {9, 8, "at most 8"}, {3, 2, "from 3 to 100"}, {3, 101, "from 3 to 100"},
+		{20, 100, ""}, {7, 0, ""}, {21, 100, "from 3 to 20"},
+	} {
+		want := change{Action: "limits", Attempts: w.attempts, Seconds: 86400}
+		if w.slow > 0 {
+			want.Slow = &w.slow
+		}
+		before := *c.limits()
+		err := c.change(t.Context(), want)
+		if w.problem == "" {
+			before.Attempts, before.Slow = w.attempts, max(w.slow, before.Slow)
+			if w.slow > 0 {
+				before.Slow = w.slow
+			}
+		}
+		if (err == nil) != (w.problem == "") || err != nil && !strings.Contains(err.Error(), w.problem) || *c.limits() != before {
+			t.Errorf("%d and %d: %v, %+v", w.attempts, w.slow, err, *c.limits())
+		}
 	}
 	stop() // or it repairs the file
 	write(t, dir, appliedFile, "attempts=\nseconds=14400\n")
@@ -98,7 +121,7 @@ func TestLongerBans(t *testing.T) {
 		longer                 *bool
 		seconds, second, third int
 	}{{nil, 3600, 86400, 604800}, {&yes, 86400, 604800, 604800}, {&yes, 30 * 86400, 30 * 86400, 30 * 86400}} {
-		if got := set(w.seconds, w.longer); got != (limits{5, w.seconds, true, w.second, w.third, 1700000000}) {
+		if got := set(w.seconds, w.longer); got != (limits{Attempts: 5, Seconds: w.seconds, Longer: true, Second: w.second, Third: w.third, Since: 1700000000}) {
 			t.Errorf("%d seconds: %+v", w.seconds, got)
 		}
 	}
@@ -117,6 +140,43 @@ func TestLongerBans(t *testing.T) {
 	if got := set(14400, &no); got != (limits{Attempts: 5, Seconds: 14400}) {
 		t.Errorf("off again: %+v", got)
 	}
+}
+
+func TestSharingSwitch(t *testing.T) {
+	lines := 5
+	c, dir := fake(t, &lines)
+	try := func(action, want string) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+		defer cancel()
+		var problem refusal
+		if err := c.change(ctx, change{Action: action}); err != nil && !errors.As(err, &problem) || !strings.Contains(fmt.Sprint(err), want) {
+			t.Errorf("%s: %v, want %q", action, err, want)
+		}
+	}
+	try("share", "hasn't started yet")
+	write(t, dir, sharedFile, "off\n")
+	try("share", "doesn't use it yet")
+	stop := follow(t, c, sharingFile, sharedFile)
+	try("share", "<nil>")
+	if s, err := c.status(t.Context()); err != nil || s.Sharing != "on" {
+		t.Errorf("on: %+v, %v", s, err)
+	}
+	try("unshare", "<nil>")
+	stop()
+
+	// CrowdSec puts it back if it can't do that.
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() {
+		for ctx.Err() == nil {
+			if c.setting(sharingFile) == "on\n" {
+				_ = c.set(sharingFile, "off\n")
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}()
+	try("share", "sharing is still off")
 }
 
 func TestBlockingSwitch(t *testing.T) {

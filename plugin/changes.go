@@ -30,6 +30,8 @@ var done = map[string]string{
 	"unblock": "Blocking is off now. Guessing is still detected.",
 	"list":    "The blocklist was added.",
 	"unlist":  "The blocklist was removed.",
+	"share":   "Sharing is on now. The community blocklist can take up to two hours to arrive.",
+	"unshare": "Sharing is off now. The community blocklist is removed within a minute.",
 }
 
 // lengths are the choices for how long a ban lasts.
@@ -48,6 +50,8 @@ type change struct {
 	Seconds int    `json:"seconds,omitempty"`
 	// Wrong passwords that lead to a ban.
 	Attempts int `json:"attempts,omitempty"`
+	// How many are fine if they're spread out. Only for limits.
+	Slow *int `json:"slow,omitempty"`
 	// Whether bans get longer for someone who comes back. Only for limits.
 	Longer *bool `json:"longer,omitempty"`
 	// The link of a blocklist.
@@ -80,7 +84,12 @@ func (s *server) change(ctx context.Context, user int, req *pluginv1.HandleHTTPR
 		}
 		return s.show(ctx, user, page{Lookup: l})
 	}
-	want := change{form.Get("action"), strings.TrimSpace(form.Get("address")), number("seconds"), number("attempts"), nil, strings.TrimSpace(form.Get("url"))}
+	want := change{Action: form.Get("action"), Address: strings.TrimSpace(form.Get("address")), Seconds: number("seconds"),
+		Attempts: number("attempts"), URL: strings.TrimSpace(form.Get("url"))}
+	if form.Has("slow") {
+		slow := number("slow")
+		want.Slow = &slow
+	}
 	if form.Has("can_lengthen") { // a browser leaves out a box that isn't ticked
 		longer := form.Get("longer") == "yes"
 		want.Longer = &longer

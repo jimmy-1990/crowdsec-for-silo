@@ -38,8 +38,11 @@ type status struct {
 	Limits *limits `json:"limits"`
 	// on, off, or empty if it can't be switched.
 	Blocking string `json:"blocking"`
-	Changes  bool   `json:"changes"`  // whether the plugin can make changes
-	CanFind  bool   `json:"can_find"` // helpers before v0.5.0 don't know find
+	// Whether CrowdSec's central service hears about attacks: on, off, or empty until CrowdSec
+	// has started. Missing in helpers before v0.7.0.
+	Sharing string `json:"sharing"`
+	Changes bool   `json:"changes"`  // whether the plugin can make changes
+	CanFind bool   `json:"can_find"` // helpers before v0.5.0 don't know find
 	// Missing in helpers before v0.6.0.
 	Lists []blocklist `json:"lists"`
 	// Whether the bouncer on this machine blocks them, as they are now.
