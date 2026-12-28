@@ -6,7 +6,7 @@ It watches Silo for wrong passwords. When too many come from the same internet a
 that address for 4 hours. The work is done by [CrowdSec](https://www.crowdsec.net), a free
 security tool. You can see and change everything on a page inside Silo:
 
-<img src="docs/images/plugin-page.png" width="600" alt="The CrowdSec page in Silo. It says that CrowdSec is reading Silo's log and that blocking is on, and lists two banned addresses, each with an Unban button.">
+<img src="docs/images/plugin-page.png" width="600" alt="The CrowdSec page in Silo. It says that there are no problems in the setup, that CrowdSec is reading Silo's log and that blocking is on, and lists two banned addresses, each with an Unban button.">
 
 Silo already slows down guessing, and locks a username for 15 minutes after 10 different wrong
 passwords. This goes further: whoever is guessing can't reach your server at all, so they can't
@@ -49,8 +49,8 @@ cd crowdsec-for-silo
 ```
 
 If people reach Silo through a reverse proxy on another machine, end the last line with
-`--proxy` and the proxy's address in your home network, such as
-`./setup.sh --proxy 192.168.1.20`. [Here's what that does](docs/proxy.md).
+`--proxy` and the proxy's private address, such as `./setup.sh --proxy 192.168.1.20`. That's the
+one in your home network, or in a VPN such as Tailscale. [Here's what that does](docs/proxy.md).
 
 `setup.sh` finds Silo by itself and asks a few questions:
 
@@ -99,7 +99,7 @@ If you allowed changes, you can do these on the page:
   banned for longer each time.
 - Turn blocking on and off, and sharing with CrowdSec.
 - Block everyone on a blocklist, from a link or from your own file. Links are downloaded again every day.
-  A reverse proxy on another machine can block them too.
+  Reverse proxies on other machines can block them too, and you choose which ones do.
 - Check whether an address is blocked, and why.
 - See which ports are open on the machine that runs Silo, and what uses them.
 
@@ -142,6 +142,8 @@ your connection code, and any addresses you don't want to be public.
 ## Remove it
 
 To remove only the page, uninstall the plugin in Silo, then run `./setup.sh --no-plugin`.
+
+If you block at a reverse proxy on another machine, [remove it there](docs/proxy.md#remove-it) first.
 
 To remove everything, including the bans, uninstall the plugin in Silo, run
 `docker compose --profile "*" down -v` in the `crowdsec-for-silo` folder, then delete the folder.
