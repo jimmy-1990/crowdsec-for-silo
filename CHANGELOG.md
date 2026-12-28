@@ -2,8 +2,13 @@
 
 ## Unreleased
 
+- **Reverse proxies on different networks**, such as one at home and one on Tailscale, can now both be
+  connected. Run `./setup.sh --proxy` once for each.
+- **A proxy on a VPN**: CrowdSec now also starts while the VPN isn't up yet. If you set this up before, see
+  [docs/proxy.md](docs/proxy.md#check-it).
 - **Blocking at a reverse proxy**: if your setup is from v0.1.0, `./setup.sh --proxy` could print an address
-  that the proxy can't reach. It now finds the right one.
+  that the proxy can't reach. It now finds the right one. It also notices when this machine's
+  address has changed.
 - **Blocklists at a reverse proxy**: the plugin's page now has a button for each proxy that keeps your lists
   from being blocked there. That's for people who use a VPN, because VPN addresses are often on such lists.
   Bans still work there.

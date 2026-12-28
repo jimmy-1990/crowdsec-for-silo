@@ -43,8 +43,9 @@ If people use a VPN to get to your sites, think about turning the lists off for 
 button for that, and bans still work there. Many people share a VPN's address, so those often end up on
 public lists.
 
-For more than one proxy, do this once for each. After a restart of either machine, everything
-starts again by itself.
+For more than one proxy, do this once for each. They can be on different networks, such as one at home
+and one that's connected over Tailscale. After a restart of either machine, everything starts again by
+itself.
 
 ## Check it
 
@@ -55,18 +56,22 @@ proxy to see why:
 docker logs crowdsec-for-silo-proxy
 ```
 
-Usually the proxy can't reach Silo's machine: a firewall is in between, or `LAPI_ADDRESS` in
-`.env` isn't the address that the proxy can use. Fix that, run the `./setup.sh --proxy` command
-again, and run the command it prints on the proxy.
+Usually the proxy can't reach Silo's machine. It uses two ports there: 8081 for the bans and 8083 for the
+blocklists. Things to look at:
 
-The proxy uses two ports on Silo's machine: 8081 for the bans and 8083 for the blocklists. If bans
-arrive but the page in Silo says that the proxy doesn't block your lists, a firewall may only let the
-first one through. You can change both in `.env`, with `LAPI_PORT` and `LISTS_PORT`.
+- **A firewall** on Silo's machine or in between has to let both ports through, but only for the proxy.
+- **A VPN's own access rules** may only allow some ports. In Tailscale, that's under "Access controls".
+- **The address of Silo's machine** may have changed. Run the `./setup.sh --proxy` command again, then the
+  command it prints on the proxy.
+
+If bans arrive but the page in Silo says that the proxy doesn't block your lists, probably only port 8081
+gets through. You can change both in `.env`, with `LAPI_PORT` and `LISTS_PORT`.
 
 If Silo's machine can't be reached, the proxy keeps the lists it has for 2 days.
 
-If `LAPI_ADDRESS` belongs to a VPN, the VPN has to be up before Docker starts. Otherwise CrowdSec
-can't start after a reboot.
+If you set this up with v0.8.0 or older and `LAPI_ADDRESS` in `.env` belongs to a VPN, CrowdSec can't start
+after a reboot until the VPN is up. To change that, set `LAPI_ADDRESS=127.0.0.1` there, then run the
+`./setup.sh --proxy` command again. The proxies don't need anything new.
 
 ## If the proxy already runs CrowdSec
 

@@ -63,11 +63,16 @@ class Setup(unittest.TestCase):
         self.allowlist = self.dir / "crowdsec/parsers/silo-allowlist.yaml"
         self.program("bin/docker", DOCKER)
         self.program("bin/sleep", "#!/bin/sh\n")
-        # This machine is 192.168.1.10.
+        # This machine is 192.168.1.10, and 100.64.0.1 in a VPN.
         self.program("bin/ip", """#!/bin/sh
-case "$4" in
-  192.168.1.10) echo "local $4 dev lo src $4 uid 0" ;;
-  192.168.*|100.*) echo "$4 dev eth0 src 192.168.1.10 uid 0" ;;
+case "$*" in
+  "-4 route show default") echo "default via 192.168.1.1 dev eth0 proto dhcp" ;;
+  "-4 -o addr") ip -4 -o addr show dev eth0; ip -4 -o addr show dev tailscale0 ;;
+  "-4 -o addr show dev eth0") printf '2: eth0    inet %s/24 scope global eth0\\n' 192.168.1.10 192.168.1.11 ;;
+  "-4 -o addr show dev tailscale0") echo "3: tailscale0    inet 100.64.0.1/32 scope global tailscale0" ;;
+  "-4 route get 192.168.1.10") echo "local $4 dev lo src $4 uid 0" ;;
+  "-4 route get 192.168."*) echo "$4 dev eth0 src 192.168.1.10 uid 0" ;;
+  "-4 route get 100."*) echo "$4 dev tailscale0 table 52 src 100.64.0.1 uid 0" ;;
   *) exit 2 ;;
 esac
 """)
@@ -428,7 +433,13 @@ esac
         self.assertEqual(self.proxy_command(), command)
         self.assertEqual(self.run_setup("--proxy", "100.64.0.9"), 0, self.output)
         self.assertNotEqual(self.proxy_command(), command)
-        self.assertEqual(self.setting("COMPOSE_PROFILES"), "proxy")
+        self.assertIn("-e LAPI_ADDRESS=100.64.0.1 ", self.proxy_command())
+        self.assertEqual(self.setting("LAPI_ADDRESS"), "192.168.1.10")
+        self.assertEqual(self.setting("PROXY_ADDRESSES"), "100.64.0.1")
+        self.assertEqual(self.setting("COMPOSE_PROFILES"), "proxy,relay")
+        # The first one still works.
+        self.assertEqual(self.run_setup("--proxy", "192.168.1.20"), 0, self.output)
+        self.assertEqual(self.proxy_command(), command)
         # This one isn't a LAN address, so it needs the allowlist.
         self.assertIn('  ip:\n    - "100.64.0.9"\n    - "192.0.2.1"', self.allowlist.read_text())
 
@@ -449,10 +460,46 @@ esac
                 self.assertEqual("connection code from v0.1.0" in self.output, old_code)
                 self.assertEqual(self.run_setup("--proxy", "192.168.1.20"), 0, self.output)
                 self.assertNotIn("connection code from v0.1.0", self.output)
-        # An address that someone chose stays.
-        self.env.write_text(old.replace("172.17.0.1", "10.0.0.5"))
+
+    def test_proxy_in_a_vpn(self):
+        """Docker can't start CrowdSec while an address is missing, so this never becomes LAPI_ADDRESS."""
+        for again in (False, True):
+            self.assertEqual(self.run_setup("--proxy", "100.64.0.9"), 0, self.output)
+            self.assertEqual(self.setting("LAPI_ADDRESS"), "127.0.0.1")
+            self.assertEqual(self.setting("PROXY_ADDRESSES"), "100.64.0.1")
+            self.assertEqual(self.setting("COMPOSE_PROFILES"), "relay,proxy")
+            self.assertIn("-e LAPI_ADDRESS=100.64.0.1 ", self.proxy_command())
         self.assertEqual(self.run_setup("--proxy", "192.168.1.20"), 0, self.output)
-        self.assertIn("-e LAPI_ADDRESS=10.0.0.5 ", self.proxy_command())
+        self.assertEqual(self.setting("LAPI_ADDRESS"), "192.168.1.10")
+        self.assertEqual(self.setting("PROXY_ADDRESSES"), "100.64.0.1")
+
+    def test_proxy_after_a_new_address(self):
+        """Docker can't start CrowdSec with an address that this machine doesn't have any more."""
+        self.assertEqual(self.run_setup(), 0, self.output)
+        env = self.env.read_text().replace("LAPI_ADDRESS=127.0.0.1", "LAPI_ADDRESS=192.168.1.99")
+        for proxy, address, more in (("192.168.1.20", "192.168.1.10", ""), ("100.64.0.9", "127.0.0.1", "100.64.0.1")):
+            with self.subTest(proxy=proxy):
+                self.env.write_text(env)
+                self.assertEqual(self.run_setup("--proxy", proxy), 0, self.output)
+                self.assertIn("doesn't have the address 192.168.1.99 any more", self.output)
+                self.assertEqual(self.setting("LAPI_ADDRESS"), address)
+                self.assertEqual(self.setting("PROXY_ADDRESSES"), more)
+                self.assertIn(f"-e LAPI_ADDRESS={more or address} ", self.proxy_command())
+
+    def test_proxy_keeps_the_address(self):
+        """From before the relay, or one that someone chose."""
+        self.assertEqual(self.run_setup(), 0, self.output)
+        env = re.sub("(?m)^PROXY_ADDRESSES=.*\n", "", self.env.read_text())
+        for address, proxy, more in (("100.64.0.1", "100.64.0.9", ""), ("192.168.1.11", "192.168.1.20", ""),
+                                     ("100.64.0.1", "192.168.1.20", "192.168.1.10"),
+                                     ("192.168.1.10", "10.9.9.9", "")):  # no route
+            with self.subTest(address=address, proxy=proxy):
+                self.env.write_text(env.replace("LAPI_ADDRESS=127.0.0.1", f"LAPI_ADDRESS={address}"))
+                self.assertEqual(self.run_setup("--proxy", proxy), 0, self.output)
+                self.assertEqual(self.setting("LAPI_ADDRESS"), address)
+                self.assertEqual(self.env.read_text().count("PROXY_ADDRESSES="), 1 if more else 0)
+                self.assertIn(f"-e LAPI_ADDRESS={more or address} ", self.proxy_command())
+                self.assertEqual("relay" in self.setting("COMPOSE_PROFILES"), bool(more))
 
     def test_proxy_with_questions(self):
         self.program("check.sh", CHECK + """echo "OK    Bouncer 'proxy-192.168.1.20' at 192.168.1.20"\n""")

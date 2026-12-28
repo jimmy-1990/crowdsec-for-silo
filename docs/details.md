@@ -193,6 +193,8 @@ it on. Until then, it adds nothing to the firewall.
 
 If you block at a reverse proxy on another machine, a second small program on Silo's machine gives it the
 finished blocklist. It only answers proxies that you've set up, and it has no access to CrowdSec.
+If your proxies are on more than one network, or on a VPN, a third one listens on the addresses there and
+passes the connections on. It has no rights on your machine, and it never listens on a public address.
 
 For **Open ports**, that part lists this machine's ports and the names of the services that opened
 them. It can't see the programs themselves. CrowdSec's container adds the names of your containers and

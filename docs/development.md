@@ -27,7 +27,7 @@ On every push to `main` and every pull request:
   outside over IPv4 and IPv6. The guesser gets blocked, on Docker's published ports and on the host's
   own, while others still get through. Unbanning and stopping the bouncer let them back in.
 - **Blocking at a reverse proxy on another machine**, the same way, with nginx. Also with a blocklist, and
-  on Debian 12 without Docker.
+  on Debian 12 without Docker, on two networks at the same time, and with a network that comes up late.
 - **Loading blocklists into the firewall**, next to Silo and at a proxy: big ones, too little memory, and a
   proxy that can't reach Silo's machine.
 - **The plugin and its helper**, with a real CrowdSec.
