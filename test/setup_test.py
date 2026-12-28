@@ -432,6 +432,28 @@ esac
         # This one isn't a LAN address, so it needs the allowlist.
         self.assertIn('  ip:\n    - "100.64.0.9"\n    - "192.0.2.1"', self.allowlist.read_text())
 
+    def test_proxy_after_v0_1_0(self):
+        """It set Docker's own address for the plugin, which the proxy can't reach."""
+        self.assertEqual(self.run_setup(), 0, self.output)
+        old = self.env.read_text().replace("LAPI_ADDRESS=127.0.0.1", "LAPI_ADDRESS=172.17.0.1")
+        for old_code in (True, False):
+            with self.subTest(old_code=old_code):
+                self.env.write_text(old)
+                if old_code:
+                    (self.dir / "key").touch()
+                else:
+                    (self.dir / "key").unlink()
+                self.assertEqual(self.run_setup("--proxy", "192.168.1.20"), 0, self.output)
+                self.assertEqual(self.setting("LAPI_ADDRESS"), "192.168.1.10")
+                self.assertIn("-e LAPI_ADDRESS=192.168.1.10 ", self.proxy_command())
+                self.assertEqual("connection code from v0.1.0" in self.output, old_code)
+                self.assertEqual(self.run_setup("--proxy", "192.168.1.20"), 0, self.output)
+                self.assertNotIn("connection code from v0.1.0", self.output)
+        # An address that someone chose stays.
+        self.env.write_text(old.replace("172.17.0.1", "10.0.0.5"))
+        self.assertEqual(self.run_setup("--proxy", "192.168.1.20"), 0, self.output)
+        self.assertIn("-e LAPI_ADDRESS=10.0.0.5 ", self.proxy_command())
+
     def test_proxy_with_questions(self):
         self.program("check.sh", CHECK + """echo "OK    Bouncer 'proxy-192.168.1.20' at 192.168.1.20"\n""")
         self.sign_in(ip="203.0.113.7")

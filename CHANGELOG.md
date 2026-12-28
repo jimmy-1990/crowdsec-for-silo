@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Blocking at a reverse proxy**: if your setup is from v0.1.0, `./setup.sh --proxy` could print an address
+  that the proxy can't reach. It now finds the right one.
+
 ## v0.8.0
 
 - **Jellyfin and Audiobookshelf apps**: wrong passwords there now count too. For that, Silo has to be from
