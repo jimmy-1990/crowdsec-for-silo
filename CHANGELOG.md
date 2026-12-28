@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.8.0
 
 - **Jellyfin and Audiobookshelf apps**: wrong passwords there now count too. For that, Silo has to be from
   December 2026 or newer. `./check.sh` tells you if yours is too old.
@@ -28,7 +28,8 @@
 - **Fixed**: running `./check.sh` just as CrowdSec started could keep the page from working until the next
   restart.
 
-To get it, run `./update.sh`.
+To get it, run `./update.sh`. The plugin updates itself within a day, and the connection code stays the
+same.
 
 ## v0.7.0
 
