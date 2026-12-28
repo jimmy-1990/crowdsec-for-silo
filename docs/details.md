@@ -80,9 +80,10 @@ https://raw.githubusercontent.com/stamparm/ipsum/master/levels/3.txt
 - **Who's never blocked:** private addresses, and everyone who's never banned.
 - **Where:** at this machine's firewall while blocking is on, and at every
   [reverse proxy on another machine](proxy.md) that you've set up. There, a list blocks people from all
-  sites on the proxy, not only from Silo. The page says which proxies use your lists.
-- **Big lists hit ordinary people**, because home and mobile addresses change hands. If someone can't
-  reach Silo, use "Is this address blocked?" on the page.
+  sites on the proxy, not only from Silo. The page says which proxies use your lists, and can
+  turn them off for each one.
+- **Big lists hit ordinary people**, because home and mobile addresses change hands, and many
+  people share the address of a VPN. If someone can't reach Silo, use "Is this address blocked?" on the page.
 - **Check the list's license.** Some don't allow commercial use.
 
 Lists don't go through CrowdSec, so `cscli` doesn't show them. Only new connections are blocked, so your

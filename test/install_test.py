@@ -20,6 +20,7 @@ from run import ROOT, docker
 
 NAME = f"silo-install-{os.getpid()}"
 PROXY = f"{NAME}-proxy"
+NATIVE = f"{NAME}-native"  # a proxy without Docker
 ROUTER = f"{NAME}-router"
 # Visitors come through a router, like real ones. On the host's own network, a ban would
 # also drop their IPv6 neighbour lookups and hide a missing firewall rule.
@@ -27,7 +28,7 @@ VISITORS = f"{NAME}-visitors"
 # Between the proxy and Silo. Private addresses like those of some VPNs, which CrowdSec
 # doesn't leave alone by itself.
 LINK = f"{NAME}-link"
-LINK_SILO, LINK_PROXY = "100.127.80.2", "100.127.80.4"
+LINK_SILO, LINK_PROXY, LINK_NATIVE = "100.127.80.2", "100.127.80.4", "100.127.80.5"
 NETWORKS = {
     NAME: ("198.18.78.0/24", "2001:db8:78::/64"),
     VISITORS: ("198.18.79.0/24", "2001:db8:79::/48"),
@@ -37,7 +38,9 @@ NETWORKS = {
 PUBLISHED = (NAME, 8090)  # forward path through the firewall
 DIRECT = (NAME, 8092)  # input path
 PROXIED = (PROXY, 80)
-ADDRESSES = {NAME: ("198.18.78.2", "2001:db8:78::2"), PROXY: ("198.18.78.4", "2001:db8:78::4")}
+WITHOUT_DOCKER = (NATIVE, 80)
+ADDRESSES = {NAME: ("198.18.78.2", "2001:db8:78::2"), PROXY: ("198.18.78.4", "2001:db8:78::4"),
+             NATIVE: ("198.18.78.5", "2001:db8:78::5")}
 
 # Like Silo's own compose file, with IPv6 turned on the way docs/details.md says.
 SILO = """name: silo-stack
@@ -71,6 +74,11 @@ configs:
         }}
       }}
 """
+DEBIAN = """FROM debian:12
+RUN apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -qy --no-install-recommends \\
+  systemd iproute2 nginx-light nftables curl crowdsec-firewall-bouncer
+CMD ["/lib/systemd/systemd"]
+"""
 
 
 def sign_in_line(**changes):
@@ -82,7 +90,7 @@ class Install(unittest.TestCase):
     def setUpClass(cls):
         cls.addClassCleanup(subprocess.run, ["docker", "network", "rm", *NETWORKS],
                             capture_output=True)
-        cls.addClassCleanup(subprocess.run, ["docker", "rm", "-fv", NAME, PROXY, ROUTER],
+        cls.addClassCleanup(subprocess.run, ["docker", "rm", "-fv", NAME, PROXY, NATIVE, ROUTER],
                             capture_output=True)
         for name, (ipv4, ipv6) in NETWORKS.items():
             docker("network", "create", "--ipv6", "--subnet", ipv4, "--subnet", ipv6, name)
@@ -540,6 +548,77 @@ except urllib.error.HTTPError as e:
             self.host("docker compose restart crowdsec")
             self.wait(lambda: "OK    Blocking is on" in self.check())
             self.assertNotIn("Bouncer 'proxy", self.check())
+
+    def test_proxy_without_docker(self):
+        image = docker("build", "-q", "-", input=DEBIAN).strip()
+        ipv4, ipv6 = ADDRESSES[NATIVE]
+        docker("create", "--privileged", "--cgroupns", "private", "--tmpfs", "/run", "--name", NATIVE,
+               "--network", NAME, "--ip", ipv4, "--ip6", ipv6, image)
+        docker("network", "connect", "--ip", LINK_NATIVE, LINK, NATIVE)
+        docker("start", NATIVE)
+        native = lambda command, **options: self.host(command, NATIVE, **options)
+        self.wait(lambda: "active" == native("systemctl is-active nginx || true").strip())
+        native("ip route add 198.18.79.0/24 via 198.18.78.3 && ip -6 route add 2001:db8:79::/48 via 2001:db8:78::3")
+        site = re.search(r"(?s)      server .*", NGINX).group().replace("$$", "$")
+        native("cat > /etc/nginx/sites-enabled/default && systemctl reload nginx", input=site)
+        self.wait(lambda: self.reaches("198.18.79.41", WITHOUT_DOCKER))
+
+        # docs/proxy.md, with the files from here
+        guide = (ROOT / "docs/proxy.md").read_text().split("## Without Docker on the proxy")[1]
+        files = re.search(r"for file in (.*?); do", guide, re.S).group(1).replace("\\", "").split()
+        native("systemctl disable --now crowdsec-firewall-bouncer")
+        native("mkdir -p /opt/silo-blocklists")
+        for file in files:
+            native(f"cat > /opt/silo-blocklists/{file.split('/')[-1]}", input=(ROOT / file).read_text())
+        native(re.search(r"sudo (chmod \+x .*)", guide).group(1).replace("+x ", "+x /opt/silo-blocklists/").replace(
+            ".sh ", ".sh /opt/silo-blocklists/"))
+        output = self.host(f"./setup.sh --no-input --proxy {LINK_NATIVE}; true")
+        self.addCleanup(self.host, f"docker compose exec -T crowdsec cscli bouncers delete proxy-{LINK_NATIVE}")
+        values = re.findall(r"-e (\w+=\S+)", output)
+        self.assertEqual([v.split("=")[0] for v in values], re.findall(r"(?m)^   (\w+)=", guide))
+        native("umask 077; cat > /etc/silo-blocklists.env", input="\n".join(values) + "\n")
+        # Like those of a CrowdSec that the proxy already has.
+        native("nft add table ip crowdsec && nft add table ip6 crowdsec6")
+        tables = native("nft list tables")
+        for command in re.findall(r"sudo (systemctl enable .*)", guide):
+            native(command)
+
+        self.wait(lambda: f"OK    Bouncer 'proxy-{LINK_NATIVE}' at {LINK_NATIVE}" in self.check())
+        self.assertBlocksGuessing([
+            ("198.18.79.40", "198.18.79.40", "198.18.79.41"),
+            ("2001:db8:79:40::a", "2001:db8:79:40:ffff::b", "2001:db8:79:41::a"),
+        ], WITHOUT_DOCKER)
+        with self.subTest("the key can't be seen"):
+            key = values[-1].split("=")[1]
+            self.assertNotIn(key, native("cat /proc/[0-9]*/cmdline | tr '\\0' ' '"))
+            self.assertEqual(native("stat -c %a /run/silo-bans /run/silo-bans/config.yaml").split(), ["700", "600"])
+        with self.subTest("unban"):
+            self.unban("198.18.79.40")
+            self.wait(lambda: self.reaches("198.18.79.40", WITHOUT_DOCKER))
+        with self.subTest("choosing whether it blocks the lists"):
+            output = self.host("./setup.sh --no-input --changes yes; true")
+            name = f"proxy-{LINK_NATIVE}"
+            lists = lambda: {b["name"]: b["lists"] for b in self.plugin_status(output)["bouncers"]}[name]
+            self.assertEqual(self.plugin_refusal(output, path="upload", name="own.txt", text="198.18.79.42\n"), "")
+            self.wait(lambda: lists() == "new", 240)
+            self.assertFalse(self.reaches("198.18.79.42", WITHOUT_DOCKER))
+            self.assertTrue(self.plugin_change(output, action="unlistproxy", name=name))
+            self.wait(lambda: lists() == "off", 240)
+            self.assertTrue(self.reaches("198.18.79.42", WITHOUT_DOCKER))
+            self.assertFalse(self.reaches("2001:db8:79:40::a", WITHOUT_DOCKER))  # still banned
+            self.assertTrue(self.plugin_change(output, action="listproxy", name=name))
+            self.wait(lambda: lists() == "new", 240)
+            self.assertFalse(self.reaches("198.18.79.42", WITHOUT_DOCKER))
+        with self.subTest("after a crash"):
+            native("pkill -9 -f crowdsec-firewall-bouncer || kill -9 $(systemctl show -p MainPID --value silo-bans)")
+            self.wait(lambda: native("systemctl is-active silo-bans || true").strip() == "active")
+            self.wait(lambda: not self.reaches("2001:db8:79:40::a", WITHOUT_DOCKER))
+        with self.subTest("stopping it leaves nothing behind"):
+            native(re.search(r"sudo (systemctl disable --now silo-bans[^`]*)", guide).group(1))
+            self.assertEqual(native("nft list tables"), tables)
+            self.assertTrue(self.reaches("2001:db8:79:40::a", WITHOUT_DOCKER))
+            self.assertTrue(self.reaches("198.18.79.42", WITHOUT_DOCKER))
+        self.host("./setup.sh --no-plugin; true")
 
 
 if __name__ == "__main__":

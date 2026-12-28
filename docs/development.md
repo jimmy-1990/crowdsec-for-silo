@@ -26,7 +26,8 @@ On every push to `main` and every pull request:
 - **The whole install**, on a fresh Docker host next to a stand-in for Silo, then guessing from
   outside over IPv4 and IPv6. The guesser gets blocked, on Docker's published ports and on the host's
   own, while others still get through. Unbanning and stopping the bouncer let them back in.
-- **Blocking at a reverse proxy on another machine**, the same way, with nginx. Also with a blocklist.
+- **Blocking at a reverse proxy on another machine**, the same way, with nginx. Also with a blocklist, and
+  on Debian 12 without Docker.
 - **Loading blocklists into the firewall**, next to Silo and at a proxy: big ones, too little memory, and a
   proxy that can't reach Silo's machine.
 - **The plugin and its helper**, with a real CrowdSec.
@@ -40,7 +41,6 @@ By hand:
 - Over IPv4 with a real Silo server: blocking and unblocking on its published port, and at an Apache
   reverse proxy on another machine. On that proxy, the bouncer ran without Docker.
 - The plugin in a real Silo server.
-- Blocklists at a proxy without Docker, with Debian 12 and systemd in a container.
 
 Not tested: blocklists at a proxy with a real Silo server, blocking over IPv6 with a real Silo server, the plugin on arm64, and JSON logs from a real
 server.

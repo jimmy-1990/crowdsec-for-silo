@@ -89,6 +89,8 @@ func TestChange(t *testing.T) {
 		{"allow", "203.0.113.0/24", "", `{"action":"allow","address":"203.0.113.0/24"}`},
 		{"unallow", "203.0.113.7", "", `{"action":"unallow","address":"203.0.113.7"}`},
 		{"unproxy", "", "", `{"action":"unproxy","name":"web"}`},
+		{"listproxy", "", "", `{"action":"listproxy","name":"web"}`},
+		{"unlistproxy", "", "", `{"action":"unlistproxy","name":"web"}`},
 	} {
 		s, got := changeable(t, 204, "")
 		token := tokenOn(t, string(get(t, s, "/status", "admin").GetBody()))
@@ -97,7 +99,7 @@ func TestChange(t *testing.T) {
 			attempts = []string{"7"}
 		}
 		var name []string
-		if c.action == "unproxy" {
+		if strings.HasSuffix(c.action, "proxy") {
 			name = []string{"web"}
 		}
 		resp := post(t, s, "1", "admin", url.Values{"token": {token}, "action": {c.action}, "address": {c.address}, "seconds": {c.seconds}, "attempts": attempts, "name": name})
@@ -291,6 +293,28 @@ func TestBlocklistsAtProxies(t *testing.T) {
 	mustContain(t, show("on", `silo ,"lists":""`, at+` ,"lists":"old"`), at+" doesn't use the newest version of these lists yet")
 	if page = show("on", at); strings.Contains(page, at+" doesn't") || strings.Contains(page, at+" blocks") {
 		t.Error("v0.7.0's helper doesn't know that")
+	}
+	button := func(action, text string) string {
+		return `name="action" value="` + action + `"><input type="hidden" name="name" value="` + at + `"><button>` + text + " your lists at " + at + "<"
+	}
+	stop, start := button("unlistproxy", "Don't block"), button("listproxy", "Block")
+	const can = `,"can_switch":true`
+	page = show("off", at+` ,"lists":"new"`+can, `mine ,"lists":"none"`)
+	mustContain(t, page, stop)
+	if strings.Contains(page, "your lists at mine") || strings.Contains(show("off", at+` ,"lists":"new"`), "your lists at") {
+		t.Error("offers a choice that the helper doesn't have")
+	}
+	page = show("off", at+` ,"lists":"off"`+can)
+	mustContain(t, page, at+" doesn't block your lists, as you chose.", "these lists don't block anyone.", start)
+	mustContain(t, show("off", at+` ,"lists":"ending"`+can), at+" still blocks your lists.", "don't block anyone here.", start)
+	// Without a list, so that the first one doesn't get there.
+	none := func(changes bool, lists string) string {
+		return helperPage(t, 200, fmt.Sprintf(editable, fmt.Sprintf(`{"name":%q,"last_pull":"2026-01-02T03:04:05Z","connected":true,"lists":%q%s}`, at, lists, can), changes))
+	}
+	mustContain(t, none(true, "none"), "If you add a list here, "+at+" blocks it too.", stop)
+	mustContain(t, none(true, "off"), at+" doesn't block your lists, as you chose.", start)
+	if strings.Contains(none(false, "off"), "your lists at") {
+		t.Error("offers a change although they're off")
 	}
 }
 

@@ -4,6 +4,11 @@
 
 - **Blocking at a reverse proxy**: if your setup is from v0.1.0, `./setup.sh --proxy` could print an address
   that the proxy can't reach. It now finds the right one.
+- **Blocklists at a reverse proxy**: the plugin's page now has a button for each proxy that keeps your lists
+  from being blocked there. That's for people who use a VPN, because VPN addresses are often on such lists.
+  Bans still work there.
+- **A reverse proxy without Docker** can now block bans with a ready-made service, also over IPv6 and next to
+  a CrowdSec that it already has. See [docs/proxy.md](docs/proxy.md#without-docker-on-the-proxy).
 
 ## v0.8.0
 

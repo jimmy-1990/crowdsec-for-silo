@@ -254,14 +254,25 @@
 {{- else if not .ListsBlocked}}
   <p class="note">The newest version of these lists isn't in use yet. That usually takes a few seconds, or a few minutes for millions of entries. If it stays like this, run <code>./update.sh</code> in the crowdsec-for-silo folder, or look at: <code>docker compose logs bouncer</code></p>
 {{- end}}
+{{- end}}
 {{- range .ListProxies}}
-{{- if eq .Lists "new"}}
+{{- if eq .Lists "off"}}
+  <p class="note">{{.Name}} doesn't block your lists, as you chose. Bans still work there.</p>
+{{- else if eq .Lists "ending"}}
+  <p class="note">{{.Name}} still blocks your lists. It usually stops within a minute or two. Bans still work there afterwards.</p>
+{{- else if not $.Blocklists}}
+{{- if .Switch}}
+  <p class="note">If you add a list here, {{.Name}} blocks it too.</p>
+{{- end}}
+{{- else if eq .Lists "new"}}
   <p class="note">{{.Name}} blocks these lists.</p>
 {{- else if eq .Lists "old"}}
   <p class="note">{{.Name}} doesn't use the newest version of these lists yet. That usually takes a minute or two, or a few more for millions of entries. If it stays like this, run this on the proxy: <code>docker logs crowdsec-for-silo-proxy</code></p>
 {{- else}}
   <p class="note">{{.Name}} doesn't block these lists. If you want that, run <code>./setup.sh --proxy {{or .Address "ADDRESS"}}</code> in the crowdsec-for-silo folder on Silo's machine{{if not .Address}}, with the proxy's private address{{end}}. Then run the command that it prints on the proxy.</p>
 {{- end}}
+{{- if and $.CanChange .Switch}}
+  <form method="post" action="change"><input type="hidden" name="token" value="{{$.Token}}"><input type="hidden" name="action" value="{{if or (eq .Lists "off") (eq .Lists "ending")}}listproxy{{else}}unlistproxy{{end}}"><input type="hidden" name="name" value="{{.Name}}"><button>{{if or (eq .Lists "off") (eq .Lists "ending")}}Block{{else}}Don't block{{end}} your lists at {{.Name}}</button></form>
 {{- end}}
 {{- end}}
 {{- if .CanChange}}
@@ -281,7 +292,7 @@
     <button>Upload</button>
   </form>
 {{- end}}
-  <p class="note">This takes a link to a plain list of addresses, and downloads it again every day. A good one to start with: <code>https://raw.githubusercontent.com/stamparm/ipsum/master/levels/3.txt</code>.{{if .CanUpload}} A file can have up to 3.5 MB, about 230,000 addresses. To change it, upload it again with the same name.{{end}} All lists together can have 5 million entries, and a million need about 170 MB of memory. Big lists often have addresses of ordinary people on them, so they can lock out someone you know. Private addresses and the ones under "Never banned" are never blocked. A reverse proxy on another machine then blocks them for all of its sites, not only for Silo.</p>
+  <p class="note">This takes a link to a plain list of addresses, and downloads it again every day. A good one to start with: <code>https://raw.githubusercontent.com/stamparm/ipsum/master/levels/3.txt</code>.{{if .CanUpload}} A file can have up to 3.5 MB, about 230,000 addresses. To change it, upload it again with the same name.{{end}} All lists together can have 5 million entries, and a million need about 170 MB of memory. Big lists often have addresses of ordinary people and of VPN services on them, so they can lock out someone you know. Private addresses and the ones under "Never banned" are never blocked. A reverse proxy on another machine then blocks them for all of its sites, not only for Silo.</p>
 {{- end}}
 {{- end}}
 {{- else if and .CanChange .Limits}}

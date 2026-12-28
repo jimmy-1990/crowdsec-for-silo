@@ -399,8 +399,8 @@ connect_proxy() {
   fi
   cat <<E
 
-Now run this on the proxy, $proxy. It needs Linux and Docker there. Treat it like a
-password, because there's a key in it.
+Now run this on the proxy, $proxy. It needs Linux and Docker there. Without Docker,
+see docs/proxy.md. Treat it like a password, because there's a key in it.
 
 docker rm -f crowdsec-for-silo-proxy crowdsec-for-silo-proxy-bouncer-1 2>/dev/null
 docker run -d --name crowdsec-for-silo-proxy --restart unless-stopped --network host \\
