@@ -212,7 +212,13 @@ func (c *crowdsec) removeProxy(ctx context.Context, name string) error {
 	case !all[i].CanRemove:
 		return refusal(fmt.Sprintf("%s can't be removed here", name))
 	}
-	return c.do(ctx, "bouncers", "delete", "--", name)
+	if err := c.do(ctx, "bouncers", "delete", "--", name); err != nil {
+		return err
+	}
+	if err := c.shareProxies(ctx); err != nil {
+		log.Print(err) // it's tried again within a minute
+	}
+	return nil
 }
 
 // never lists everything that's never banned, except private addresses. If it can't read

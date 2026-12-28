@@ -35,6 +35,10 @@ everyone.
 
 A ban on the proxy blocks the address from all sites on it, not only from Silo.
 
+The proxy also blocks the [blocklists](details.md#blocklists) that you add on the page in Silo, within
+about 2 minutes. That works even if blocking is off on Silo's machine. Big lists need memory on the
+proxy too.
+
 For more than one proxy, do this once for each. After a restart of either machine, everything
 starts again by itself.
 
@@ -50,6 +54,12 @@ docker logs crowdsec-for-silo-proxy
 Usually the proxy can't reach Silo's machine: a firewall is in between, or `LAPI_ADDRESS` in
 `.env` isn't the address that the proxy can use. Fix that, run the `./setup.sh --proxy` command
 again, and run the command it prints on the proxy.
+
+The proxy uses two ports on Silo's machine: 8081 for the bans and 8083 for the blocklists. If bans
+arrive but the page in Silo says that the proxy doesn't block your lists, a firewall may only let the
+first one through. You can change both in `.env`, with `LAPI_PORT` and `LISTS_PORT`.
+
+If Silo's machine can't be reached, the proxy keeps the lists it has for 2 days.
 
 If `LAPI_ADDRESS` belongs to a VPN, the VPN has to be up before Docker starts. Otherwise CrowdSec
 can't start after a reboot.
@@ -80,13 +90,18 @@ passwords in quick succession are enough.
 it too, run `./setup.sh --proxy` with its address again, and run the printed command on the proxy.
 It replaces the old one.
 
+A proxy that you set up with v0.7.0 or older needs this once to get the blocklists.
+
 ## Remove it
 
 On the proxy:
 
 ```sh
-docker rm -f crowdsec-for-silo-proxy
+docker stop crowdsec-for-silo-proxy && docker rm crowdsec-for-silo-proxy
 ```
+
+Don't use `docker rm -f` for this. Then it can't clean up, and your blocklists stay blocked there until
+that machine restarts.
 
 After 5 minutes, the page in Silo says that the proxy stopped asking for bans, and has a button to
 remove it. Use it, so that the proxy's key stops working. Without the page, or if you haven't allowed
@@ -110,3 +125,36 @@ Install [CrowdSec's firewall bouncer](https://docs.crowdsec.net/u/bouncers/firew
 and stop when it asks for a key. Run `./setup.sh --proxy` with the proxy's address, and skip the
 wait with `s`. Then use the address, port and key from the printed command in the bouncer's
 configuration.
+
+That bouncer only does the bans. If you also want the [blocklists](details.md#blocklists) from the page
+in Silo there, the proxy needs `nftables`, `curl` and systemd:
+
+1. Download three small files:
+
+   ```sh
+   sudo mkdir -p /opt/silo-blocklists
+   cd /opt/silo-blocklists
+   for file in bouncer/lists.sh bouncer/blocklist.sh proxy/silo-blocklists.service; do
+     sudo curl -fsSLO "https://raw.githubusercontent.com/jimmy-1990/crowdsec-for-silo/main/$file"
+   done
+   sudo chmod +x lists.sh blocklist.sh
+   ```
+
+2. Create the file `/etc/silo-blocklists.env` with the three values from the printed command, and make
+   sure that only root can read it, with `sudo chmod 600 /etc/silo-blocklists.env`:
+
+   ```
+   LAPI_ADDRESS=192.168.1.10
+   LISTS_PORT=8083
+   BOUNCER_KEY=the key
+   ```
+
+3. Start it, now and after every restart:
+
+   ```sh
+   sudo systemctl enable --now /opt/silo-blocklists/silo-blocklists.service
+   ```
+
+`sudo journalctl -u silo-blocklists` shows whether it works. To update it, do step 1 again, then
+`sudo systemctl restart silo-blocklists`. To stop it, use
+`sudo systemctl disable --now silo-blocklists`, which also removes the lists from the firewall.

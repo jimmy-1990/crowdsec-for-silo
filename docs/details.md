@@ -78,8 +78,9 @@ https://raw.githubusercontent.com/stamparm/ipsum/master/levels/3.txt
   entries. A million need about 170 MB of memory, and twice that while a new version replaces the old
   one. If there isn't enough, the page says so and the old version stays.
 - **Who's never blocked:** private addresses, and everyone who's never banned.
-- **Where:** only at this machine's firewall, and only while blocking is on. A reverse proxy on another
-  machine doesn't get the lists.
+- **Where:** at this machine's firewall while blocking is on, and at every
+  [reverse proxy on another machine](proxy.md) that you've set up. There, a list blocks people from all
+  sites on the proxy, not only from Silo. The page says which proxies use your lists.
 - **Big lists hit ordinary people**, because home and mobile addresses change hands. If someone can't
   reach Silo, use "Is this address blocked?" on the page.
 - **Check the list's license.** Some don't allow commercial use.
@@ -188,6 +189,9 @@ reach it, other machines can't. The helper can't use Docker or change the firewa
 blocklists, but only from the internet, not from your own network. If you allow
 changes, the part that does the blocking also runs while blocking is off, so that the page can turn
 it on. Until then, it adds nothing to the firewall.
+
+If you block at a reverse proxy on another machine, a second small program on Silo's machine gives it the
+finished blocklist. It only answers proxies that you've set up, and it has no access to CrowdSec.
 
 For **Open ports**, that part lists this machine's ports and the names of the services that opened
 them. It can't see the programs themselves. CrowdSec's container adds the names of your containers and

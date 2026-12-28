@@ -73,6 +73,20 @@ def wait_ready(container):
     raise RuntimeError("CrowdSec did not become ready")
 
 
+def alerts_after(container, log, expected):
+    """All alerts after reading this log. CrowdSec can lose the last ones when it stops at the end
+    of a file, so if some of the expected addresses are missing, it gets to read it again."""
+    for _ in range(3):
+        read(container, log)
+        alerts = json.loads(docker("exec", container, "cscli", "alerts", "list",
+                                   "-l", "0", "-o", "json")) or []
+        missing = expected - {alert["source"]["value"] for alert in alerts}
+        if not missing:
+            break
+        print(f"NOTE  no alert yet for {', '.join(sorted(missing))}", flush=True)
+    return alerts
+
+
 def read(container, log):
     docker("exec", "-i", container, "sh", "-c", "cat > /tmp/silo.log", input=log)
     docker("exec", container, "crowdsec", "-c", "/etc/crowdsec/config.yaml", "-no-api",
@@ -80,9 +94,8 @@ def read(container, log):
 
 
 def replay(container):
-    read(container, replay_log())
-    alerts = json.loads(docker("exec", container, "cscli", "alerts", "list",
-                               "-l", "0", "-o", "json")) or []
+    expected = set().union(*(case.sources() for case in CASES if case.expect))
+    alerts = alerts_after(container, replay_log(), expected)
     active = json.loads(docker("exec", container, "cscli", "decisions", "list",
                                "-o", "json")) or []
     rules = {}
@@ -131,7 +144,7 @@ def check_slow(container):
     over = Case("more than 5", "198.51.100.30", 9, gap=120)
     six = Case("more than 5, IPv6", "2001:db8:a::7", 9, gap=120)
     under = Case("5", "198.51.100.31", 5, gap=120)
-    read(container, replay_log([over, six, under]))
+    alerts_after(container, replay_log([over, six, under]), over.sources() | six.sources())
     alerts = json.loads(docker("exec", container, "cscli", "decisions", "list", "-o", "json")) or []
     got = {ban["value"]: ban["scenario"].removeprefix("local/") for alert in alerts for ban in alert["decisions"]}
     ok = True

@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Check how the bouncer's container loads the plugin's blocklists.
+"""Check how the bouncer's container loads the plugin's blocklists, next to Silo and at a proxy.
 
-Needs Docker. The container has no network, and a firewall of its own, so nothing on this
+Needs Docker. The containers have no network, and a firewall of their own, so nothing on this
 machine is blocked. A stand-in takes the place of CrowdSec's bouncer, which needs CrowdSec.
 """
+import hashlib
+import json
 import pathlib
 import subprocess
 import sys
@@ -23,14 +25,29 @@ class Bouncer:
         self.settings.chmod(0o777)
         self.memory = folder / "meminfo"
         self.memory.write_text(SPACE.format(8_000_000))
-        stand_in = folder / "bouncer"
-        stand_in.write_text("#!/bin/sh\nexec sleep infinity\n")
-        stand_in.chmod(0o755)
-        image = docker("build", "-q", str(ROOT / "bouncer")).strip()
-        self.id = docker("run", "-d", "--network", "none", "--cap-drop", "ALL", "--cap-add", "NET_ADMIN",
-                         "--cap-add", "NET_RAW", "-v", f"{self.settings}:/settings",
-                         "-v", f"{self.memory}:/proc/meminfo:ro",
-                         "-v", f"{stand_in}:/usr/local/bin/crowdsec-firewall-bouncer:ro", image).strip()
+        self.stand_in = folder / "bouncer"
+        self.stand_in.write_text("#!/bin/sh\nexec sleep infinity\n")
+        self.stand_in.chmod(0o755)
+        self.image = docker("build", "-q", str(ROOT / "bouncer")).strip()
+        self.containers = []
+        self.start()
+
+    def start(self):
+        self.id = self.run_bouncer("--network", "none", "-v", f"{self.settings}:/settings")
+
+    def run(self, *args):
+        self.containers.append(docker("run", "-d", *args).strip())
+        return self.containers[-1]
+
+    def run_bouncer(self, *args):
+        return self.run("--cap-drop", "ALL", "--cap-add", "NET_ADMIN", "--cap-add", "NET_RAW",
+                        "-v", f"{self.memory}:/proc/meminfo:ro",
+                        "-v", f"{self.stand_in}:/usr/local/bin/crowdsec-firewall-bouncer:ro", *args, self.image)
+
+    def remove(self):
+        docker("run", "--rm", "-v", f"{self.settings}:/settings", "--entrypoint", "sh", self.image,
+               "-c", "rm -rf /settings/*")
+        subprocess.run(["docker", "rm", "-fv", *self.containers], stdout=subprocess.DEVNULL)
 
     def publish(self, version, lines):
         """Like the helper: a new file takes the place of the old one."""
@@ -55,6 +72,105 @@ class Bouncer:
         print(f"{'PASS' if passed else 'FAIL'}  {name}", flush=True)
         if not passed:
             print(docker("logs", "--tail", "20", self.id), self.blocked()[:2000])
+
+
+class Proxy(Bouncer):
+    """The bouncer on a proxy, and the container that gives it the lists. They share a network
+    that nothing else is on."""
+
+    def start(self):
+        self.net = self.run("--network", "none", "--cap-drop", "ALL", "--cap-add", "NET_ADMIN",
+                            "--entrypoint", "sleep", self.image, "infinity")
+        helper = docker("build", "-q", str(ROOT / "helper")).strip()
+        self.server = self.run("--network", f"container:{self.net}", "--cap-drop", "ALL", "--read-only",
+                               "-v", f"{self.settings}:/settings", "-e", "BOUNCER_KEY=secret",
+                               "--entrypoint", "helper", helper, "lists")
+        self.id = self.start_bouncer("-e", "LISTS_PORT=8080", "-e", "LISTS_EVERY=1")
+
+    def start_bouncer(self, *args):
+        key = hashlib.sha256(b"secret proxy 192.168.1.20").hexdigest()  # as in setup.sh
+        return self.run_bouncer("--network", f"container:{self.net}", "-e", "LAPI_ADDRESS=127.0.0.1",
+                                "-e", "LAPI_PORT=8081", "-e", f"BOUNCER_KEY={key}", *args)
+
+    def write(self, name, text):
+        new = self.settings / "new"
+        new.write_text(text)
+        new.rename(self.settings / name)
+
+    def publish(self, version, lines):
+        super().publish(self.version(version), lines)
+
+    def version(self, name):
+        return hashlib.sha256(name.encode()).hexdigest()
+
+    def says(self):
+        """The version that it said it blocks when it last asked."""
+        text = self.read("proxies-asked")
+        return text and json.loads(text)["proxy-192.168.1.20"]["blocked"]
+
+    def tables(self):
+        return docker("exec", self.net, "nft", "list", "tables")
+
+    def logs(self):
+        done = subprocess.run(["docker", "logs", self.id], capture_output=True, text=True)
+        return done.stdout + done.stderr
+
+
+def check_proxy(b):
+    b.expect("a proxy without a plugin next to Silo", lambda: "crowdsec6-silo" in b.tables())
+    time.sleep(3)
+    b.expect("that's nothing to complain about", lambda: b.logs() == "")
+    b.write("proxies", "proxy-192.168.1.20\n")
+    b.expect("it asks", lambda: b.says() == "")
+    b.publish("one", SMALL)
+    b.expect("a list is loaded", lambda: b.says() == b.version("one"))
+    b.expect("it has every kind of entry", lambda: all(part in b.blocked() for part in
+             ("203.0.113.9", "198.51.100.0", "2a00:1450::", "ip saddr @s1", "ip6 saddr @s2", "chain forward")))
+    b.publish("two", ["203.0.113.20"])
+    b.expect("a new version is loaded", lambda: b.says() == b.version("two") and "203.0.113.20" in b.blocked()
+             and "203.0.113.9" not in b.blocked())
+    b.expect("it isn't loaded again each time", lambda: b.logs().count("Loaded") == 2)
+
+    docker("exec", b.net, "nft", "flush", "ruleset")
+    b.expect("something else emptied the firewall", lambda: b.logs().count("Loaded") == 3 and "203.0.113.20" in b.blocked())
+    b.memory.write_text(SPACE.format(90_000))
+    b.publish("three", ["203.0.113.30"])
+    b.expect("not enough memory", lambda: "enough free memory" in b.logs())
+    b.expect("the old version stays", lambda: b.says() == b.version("two") and "203.0.113.20" in b.blocked())
+    b.memory.write_text(SPACE.format(8_000_000))
+    b.publish("four", ["203.0.113.40"])
+    b.expect("enough memory again", lambda: b.says() == b.version("four"))
+
+    docker("stop", "-t", "1", b.server)
+    b.expect("Silo's machine is gone", lambda: "Couldn't get the blocklists" in b.logs())
+    b.expect("the list stays", lambda: "203.0.113.40" in b.blocked())
+    docker("restart", b.id)
+    b.expect("also after a restart", lambda: "203.0.113.40" in b.blocked())
+    docker("exec", b.id, "touch", "-d", f"@{int(time.time()) - 172900}", "/lists/blocklist")
+    b.expect("for 2 days", lambda: "silo-blocklists" not in b.tables())
+    docker("start", b.server)
+    b.expect("Silo's machine is back", lambda: b.says() == b.version("four"))
+    b.write("proxies", "proxy-192.168.1.21\n")
+    b.expect("the proxy was removed", lambda: "doesn't accept" in b.logs() and "silo-blocklists" not in b.tables())
+    b.write("proxies", "proxy-192.168.1.20\n")
+    b.expect("and is back", lambda: "203.0.113.40" in b.blocked())
+    (b.settings / "blocklist").unlink()
+    b.expect("all lists were removed", lambda: "silo-blocklists" not in b.tables())
+
+    b.publish("many", MANY)
+    b.expect("a big one takes a while", lambda: "silo-blocklists" in b.tables())
+    started = time.time()
+    docker("stop", b.id)
+    b.expect(f"stops in time, after {time.time() - started:.0f} s", lambda: time.time() - started < 9)
+    b.expect("nothing is left", lambda: b.tables() == "")
+    b.id = b.start_bouncer()
+    b.expect("a command from before v0.8.0", lambda: "crowdsec6-silo" in b.tables())
+    b.expect("doesn't get lists", lambda: "lists.sh" not in docker("top", b.id, "-eo", "pid,args"))
+    return b.ok
+
+
+# Every second address, so that no two make a range.
+MANY = [f"{20 + (i >> 23)}.{i >> 15 & 255}.{i >> 7 & 255}.{i % 128 * 2}" for i in range(2_000_000)]
 
 
 def check(b):
@@ -83,11 +199,9 @@ def check(b):
     b.expect("enough memory again", lambda: b.read("blocklist-applied") == "# four"
              and b.read("blocklist-failed") is None)
 
-    # Every second address, so that no two make a range.
-    many = [f"{20 + (i >> 23)}.{i >> 15 & 255}.{i >> 7 & 255}.{i % 128 * 2}" for i in range(2_000_000)]
     loading = lambda: "set s3 " in docker("exec", b.id, "nft", "-t", "list", "ruleset") and \
         b.read("blocklist-applied") != "# many"
-    b.publish("many", many)
+    b.publish("many", MANY)
     b.expect("a big one takes a while", loading)
     (b.settings / "blocking").write_text("off\n")
     b.expect("blocking can be turned off meanwhile", lambda: b.read("bouncer") == "off" and not b.blocked(), 8)
@@ -97,7 +211,7 @@ def check(b):
     b.publish("five", ["203.0.113.50"])
     b.expect("a newer version doesn't have to wait", lambda: b.read("blocklist-applied") == "# five", 8)
     b.expect("only that one is left", lambda: one_table() and "203.0.113.50" in b.blocked())
-    b.publish("many", many)
+    b.publish("many", MANY)
     b.expect("the big one again", loading)
     started = time.time()
     docker("stop", b.id)
@@ -109,15 +223,17 @@ def check(b):
 
 
 def main():
-    with tempfile.TemporaryDirectory() as folder:
-        pathlib.Path(folder).chmod(0o755)
-        b = Bouncer(pathlib.Path(folder))
-        try:
-            return 0 if check(b) else 1
-        finally:
-            docker("run", "--rm", "-v", f"{b.settings}:/settings", "--entrypoint", "sh",
-                   docker("inspect", "-f", "{{.Image}}", b.id).strip(), "-c", "rm -rf /settings/*")
-            subprocess.run(["docker", "rm", "-fv", b.id], stdout=subprocess.DEVNULL)
+    ok = True
+    for kind, run in (Bouncer, check), (Proxy, check_proxy):
+        print(f"== {kind.__name__}", flush=True)
+        with tempfile.TemporaryDirectory() as folder:
+            pathlib.Path(folder).chmod(0o755)
+            b = kind(pathlib.Path(folder))
+            try:
+                ok &= run(b)
+            finally:
+                b.remove()
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":

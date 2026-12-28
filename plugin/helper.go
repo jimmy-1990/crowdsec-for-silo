@@ -60,6 +60,8 @@ type overview struct {
 	CanUpload  bool // missing if the helper is from v0.7.0 or older
 	// Whether this machine blocks the lists as they are now.
 	ListsBlocked bool
+	ListProxies  []listProxy // the connected ones
+	ProxyLists   bool        // whether any of them blocks the lists
 
 	CanPorts   bool   // missing if the helper is from v0.6.0 or older
 	KnowsPorts bool   // needs the bouncer on this machine
@@ -113,6 +115,13 @@ type blocklist struct {
 	Problem string     `json:"problem"` // why the last download failed
 }
 
+// listProxy is a reverse proxy on another machine that blocks who's banned.
+type listProxy struct {
+	Name    string
+	Address string // for setup.sh, or empty
+	Lists   string // new, old or none
+}
+
 // uploaded comes before the name of a list that someone uploaded.
 const uploaded = "file:"
 
@@ -157,6 +166,7 @@ type helperStatus struct {
 		LastPull  *time.Time `json:"last_pull"`
 		Connected bool       `json:"connected"`
 		CanRemove bool       `json:"can_remove"` // missing if the helper is from v0.7.0 or older
+		Lists     string     `json:"lists"`      // the same
 	} `json:"bouncers"`
 	Alerts []struct {
 		At       time.Time `json:"at"`
@@ -227,6 +237,15 @@ func (s settings) overview(ctx context.Context) (overview, error) {
 	}
 	for _, b := range h.Bouncers {
 		o.Blocks = o.Blocks || b.Connected
+		if b.Name == "silo" || !b.Connected || b.Lists == "" {
+			continue
+		}
+		p := listProxy{Name: b.Name, Lists: b.Lists}
+		if address, ok := strings.CutPrefix(b.Name, "proxy-"); ok && safeAddress(address) {
+			p.Address = address
+		}
+		o.ListProxies = append(o.ListProxies, p)
+		o.ProxyLists = o.ProxyLists || b.Lists != "none"
 	}
 	for _, a := range h.Alerts {
 		if a.Scenario == byPage { // CrowdSec also makes an alert for those

@@ -177,8 +177,8 @@ class Install(unittest.TestCase):
         cls.host("cd /silo && docker compose up -d")
 
     @classmethod
-    def wait(cls, ready):
-        for _ in range(60):
+    def wait(cls, ready, seconds=120):
+        for _ in range(seconds // 2):
             if ready():
                 return
             time.sleep(2)
@@ -516,8 +516,26 @@ except urllib.error.HTTPError as e:
         with self.subTest("running it again keeps the proxy connected"):
             self.host(f"./setup.sh --no-input --proxy {LINK_PROXY}; true")
             self.wait(lambda: f"OK    Bouncer 'proxy-{LINK_PROXY}'" in self.check())
+        with self.subTest("the plugin's blocklists"):
+            output = self.host("./setup.sh --no-input --changes yes; true")
+            at_proxy = lambda: {b["name"]: b["lists"] for b in self.plugin_status(output)["bouncers"]}
+            more = "198.18.79.21\n2001:db8:79:21::-2001:db8:79:21:ffff:ffff:ffff:ffff\n"
+            self.assertEqual(self.plugin_refusal(output, path="upload", name="own.txt", text=more), "")
+            self.wait(lambda: at_proxy() == {"silo": "", f"proxy-{LINK_PROXY}": "new"}, 240)
+            self.assertFalse(self.reaches("198.18.79.21", PROXIED))
+            self.assertFalse(self.reaches("2001:db8:79:21::a", PROXIED))
+            self.assertTrue(self.reaches("198.18.79.22", PROXIED))
+            self.assertTrue(self.plugin_change(output, action="allow", address="198.18.79.21"))
+            self.wait(lambda: self.reaches("198.18.79.21", PROXIED), 240)
+            self.assertFalse(self.reaches("2001:db8:79:21::a", PROXIED))
+        with self.subTest("other machines can't get them or reach the helper"):
+            self.assertFalse(self.reaches("198.18.79.21", (NAME, 8082)))
+            self.assertFalse(self.reaches("198.18.79.21", (NAME, 8083)))
+        with self.subTest("removing the plugin ends them there too"):
+            self.host("./setup.sh --no-plugin; true")
+            self.wait(lambda: self.reaches("2001:db8:79:21::a", PROXIED), 240)
         with self.subTest("stop blocking there"):
-            self.host("docker rm -f crowdsec-for-silo-proxy", PROXY)
+            self.host("docker stop crowdsec-for-silo-proxy && docker rm crowdsec-for-silo-proxy", PROXY)
             self.host(f"docker compose exec -T crowdsec cscli bouncers delete proxy-{LINK_PROXY}")
             self.host("docker compose restart crowdsec")
             self.wait(lambda: "OK    Blocking is on" in self.check())

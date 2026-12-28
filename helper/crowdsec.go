@@ -56,6 +56,11 @@ type bouncer struct {
 	Connected bool       `json:"connected"`
 	// Whether the plugin can remove it. Missing in helpers before v0.8.0.
 	CanRemove bool `json:"can_remove"`
+	// Whether a connected proxy blocks the blocklists: new, old for an earlier version of them,
+	// or none. Missing in helpers before v0.8.0.
+	Lists string `json:"lists"`
+
+	own bool // it has an entry with just its name, which is the one to remove
 }
 
 type alert struct {
@@ -93,6 +98,7 @@ func (c *crowdsec) status(ctx context.Context) (*status, error) {
 	wg.Wait()
 	s.Limits, s.Blocking, s.Sharing = c.limits(), c.blocking(), c.sharing()
 	s.Lists, s.ListsBlocked = c.blocklists.list(), c.blocklists.blocked()
+	c.proxyLists(s.Bouncers)
 	s.CanPorts, s.Ports = true, c.ports()
 	s.Problems, s.Checked = c.problems(&s)
 	return &s, errors.Join(errs[:]...)
@@ -242,7 +248,7 @@ func (c *crowdsec) bouncers(ctx context.Context) ([]bouncer, error) {
 		return nil, err
 	}
 	latest := map[string]bouncer{}
-	own := map[string]bool{} // has an entry with just its name, which is the one to remove
+	own := map[string]bool{}
 	for _, b := range all {
 		// A key used from a second address is listed as name@address.
 		name, _, _ := strings.Cut(b.Name, "@")
@@ -261,7 +267,8 @@ func (c *crowdsec) bouncers(ctx context.Context) ([]bouncer, error) {
 	}
 	found := []bouncer{}
 	for _, b := range latest {
-		b.CanRemove = own[b.Name] && b.Name != ourBouncer && !b.Connected
+		b.own = own[b.Name]
+		b.CanRemove = b.own && b.Name != ourBouncer && !b.Connected
 		found = append(found, b)
 	}
 	slices.SortFunc(found, func(a, b bouncer) int { return cmp.Compare(a.Name, b.Name) })

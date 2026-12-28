@@ -49,7 +49,7 @@ services:
 
   bouncer:
     profiles: [enforce]
-    image: ghcr.io/jimmy-1990/crowdsec-for-silo-bouncer:v0.0.38-9351948c8365
+    image: ghcr.io/jimmy-1990/crowdsec-for-silo-bouncer:v0.0.38-21f60f27d443
     build: ./bouncer # only if that can't be downloaded
     restart: unless-stopped
     depends_on: [crowdsec]
@@ -68,7 +68,7 @@ services:
   # It has no access to Docker or to the firewall.
   helper:
     profiles: [plugin]
-    image: ghcr.io/jimmy-1990/crowdsec-for-silo-helper:v1.8.3-4669c9ed0d52
+    image: ghcr.io/jimmy-1990/crowdsec-for-silo-helper:v1.8.3-db5da17c54e4
     build: ./helper # only if that can't be downloaded
     restart: unless-stopped
     init: true
@@ -86,6 +86,26 @@ services:
       - ./crowdsec/parsers:/parsers:ro
       - crowdsec-config:/etc/crowdsec:ro
       - crowdsec-data:/var/lib/crowdsec/data
+      - settings:/settings
+    networks: [outbound]
+
+  # Gives the blocklists from the plugin's page to reverse proxies on other machines, once
+  # setup.sh --proxy was used. Those can reach it, so it has no access to CrowdSec.
+  lists:
+    profiles: [proxy]
+    image: ghcr.io/jimmy-1990/crowdsec-for-silo-helper:v1.8.3-db5da17c54e4
+    build: ./helper # only if that can't be downloaded
+    entrypoint: [helper, lists]
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      BOUNCER_KEY: ${BOUNCER_KEY:?run ./setup.sh first}
+    ports:
+      - "${LAPI_ADDRESS:-127.0.0.1}:${LISTS_PORT:-8083}:8080"
+    volumes:
       - settings:/settings
     networks: [outbound]
 

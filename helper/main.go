@@ -170,6 +170,9 @@ func newHandler(key string, changes bool, getStatus func(context.Context) (*stat
 }
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "lists" {
+		serveLists()
+	}
 	key := os.Getenv("PLUGIN_KEY")
 	if key == "" {
 		log.Fatal("PLUGIN_KEY is empty. Run ./setup.sh --plugin")
@@ -179,6 +182,9 @@ func main() {
 	go func() {
 		for {
 			c.blocklists.follow(context.Background())
+			if err := c.shareProxies(context.Background()); err != nil {
+				log.Print(err)
+			}
 			time.Sleep(time.Minute)
 		}
 	}()

@@ -239,6 +239,14 @@ set_setting() {
   printf '%s\n%s=%s\n' "$others" "$1" "$2" > .env
 }
 
+add_profile() {
+  profiles=$(setting COMPOSE_PROFILES)
+  case ",$profiles," in
+    *",$1,"*) ;;
+    *) set_setting COMPOSE_PROFILES "${profiles:+$profiles,}$1" ;;
+  esac
+}
+
 # Turns on the helper that answers the plugin. Changes only what isn't set yet.
 prepare_plugin() {
   case "$(setting HELPER_ADDRESS)" in
@@ -253,18 +261,14 @@ machine's private address, then run: ./setup.sh --plugin"
   # The helper shows the allowlist, and has no rights to files that only their owner can read.
   chmod a+rx crowdsec/parsers
   chmod a+r "$allowlist"
-  profiles=$(setting COMPOSE_PROFILES)
-  case ",$profiles," in
-    *,plugin,*) ;;
-    *) set_setting COMPOSE_PROFILES "${profiles:+$profiles,}plugin" ;;
-  esac
+  add_profile plugin
 }
 
 # Blocking stays as it is.
 remove_plugin() {
   docker compose --profile plugin rm -sf helper
   # Nobody updates the page's blocklists anymore, so they shouldn't block anyone either.
-  crowdsec sh -c 'rm -f /settings/blocklist /settings/lists.json /settings/list-*' ||
+  crowdsec sh -c 'rm -f /settings/blocklist /settings/lists.json /settings/list-* /settings/proxies*' ||
     echo "Blocklists from the plugin, if there are any, stop blocking in 2 days."
   set_setting COMPOSE_PROFILES "$(echo ",$(setting COMPOSE_PROFILES)," | sed 's/,plugin,/,/; s/^,*//; s/,*$//')"
   set_setting PLUGIN_KEY ""
@@ -298,8 +302,8 @@ blocking_is_on() { bouncer_runs && ! switched_off; }
 start_crowdsec() {
   echo "Starting CrowdSec. The first time, it has to be downloaded."
   docker compose up -d ||
-    die "Couldn't start CrowdSec, see above. If a port is taken, change LAPI_PORT or HELPER_PORT in
-.env. Then run ./setup.sh again."
+    die "Couldn't start CrowdSec, see above. If a port is taken, change LAPI_PORT, HELPER_PORT or
+LISTS_PORT in .env. Then run ./setup.sh again."
   # The bouncer uses the same address as the API, so if it's on, it has to follow a change.
   if bouncer_runs; then docker compose --profile enforce up -d; fi
   wait_for_crowdsec
@@ -368,6 +372,7 @@ wait_for_log() {
 connect_proxy() {
   name=proxy-$proxy
   port=$(setting LAPI_PORT)
+  lists_port=$(setting LISTS_PORT)
   # Made from this machine's own key, so that it's the same each time.
   proxy_key=$(printf '%s proxy %s' "$(setting BOUNCER_KEY)" "$proxy" | sha256sum | cut -c 1-64)
   crowdsec cscli bouncers delete "$name" --ignore-missing >/dev/null 2>&1 || true
@@ -395,7 +400,8 @@ password, because there's a key in it.
 docker rm -f crowdsec-for-silo-proxy crowdsec-for-silo-proxy-bouncer-1 2>/dev/null
 docker run -d --name crowdsec-for-silo-proxy --restart unless-stopped --network host \\
   --cap-drop ALL --cap-add NET_ADMIN --cap-add NET_RAW \\
-  -e LAPI_ADDRESS=$own -e LAPI_PORT=${port:-8081} -e BOUNCER_KEY=$proxy_key \\
+  -e LAPI_ADDRESS=$own -e LAPI_PORT=${port:-8081} -e LISTS_PORT=${lists_port:-8083} \\
+  -e BOUNCER_KEY=$proxy_key \\
   $(sed -n 's/^ *image: \(.*-bouncer:.*\)/\1/p' docker-compose.yml)
 
 E
@@ -614,7 +620,10 @@ if [ "$(setting SILO_CONTAINER)" != "$silo" ]; then
 fi
 
 [ "$plugin" = yes ] && prepare_plugin
-if [ -n "$proxy" ] && [ "$(setting LAPI_ADDRESS)" != "$own" ]; then set_setting LAPI_ADDRESS "$own"; fi
+if [ -n "$proxy" ]; then
+  [ "$(setting LAPI_ADDRESS)" = "$own" ] || set_setting LAPI_ADDRESS "$own"
+  add_profile proxy
+fi
 start_crowdsec
 [ -z "$proxy" ] || connect_proxy
 if [ "$try" = yes ]; then

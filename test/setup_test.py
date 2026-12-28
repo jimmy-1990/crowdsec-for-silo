@@ -420,12 +420,15 @@ esac
         self.assertIn("bouncers add proxy-192.168.1.20 --key", self.calls())
         self.assertNotIn("enforce up", self.calls())
         command = self.proxy_command()
-        self.assertRegex(command, r"-e LAPI_ADDRESS=192\.168\.1\.10 -e LAPI_PORT=8081 -e BOUNCER_KEY=[0-9a-f]{64} ")
+        self.assertRegex(command, r"-e LAPI_ADDRESS=192\.168\.1\.10 -e LAPI_PORT=8081 -e LISTS_PORT=8083 \\\n"
+                                  r"  -e BOUNCER_KEY=[0-9a-f]{64} ")
+        self.assertEqual(self.setting("COMPOSE_PROFILES"), "proxy")
         self.assertNotIn(self.setting("BOUNCER_KEY"), self.output)
         self.assertEqual(self.run_setup("--proxy", "192.168.1.20"), 0, self.output)
         self.assertEqual(self.proxy_command(), command)
         self.assertEqual(self.run_setup("--proxy", "100.64.0.9"), 0, self.output)
         self.assertNotEqual(self.proxy_command(), command)
+        self.assertEqual(self.setting("COMPOSE_PROFILES"), "proxy")
         # This one isn't a LAN address, so it needs the allowlist.
         self.assertIn('  ip:\n    - "100.64.0.9"\n    - "192.0.2.1"', self.allowlist.read_text())
 
