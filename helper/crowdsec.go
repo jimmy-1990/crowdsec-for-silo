@@ -57,8 +57,10 @@ type bouncer struct {
 	// Whether the plugin can remove it. Missing in helpers before v0.8.0.
 	CanRemove bool `json:"can_remove"`
 	// Whether a connected proxy blocks the blocklists: new, old for an earlier version of them,
-	// or none. Missing in helpers before v0.8.0.
+	// none, off if it shouldn't, or ending if it still does then. Missing in helpers before v0.8.0.
 	Lists string `json:"lists"`
+	// Whether the plugin can choose that. Missing in helpers before v0.9.0.
+	CanSwitch bool `json:"can_switch"`
 
 	own bool // it has an entry with just its name, which is the one to remove
 }

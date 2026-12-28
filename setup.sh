@@ -279,7 +279,12 @@ remove_plugin() {
 find_own_address() {
   own=
   [ "$need_env" = yes ] || own=$(setting LAPI_ADDRESS)
-  case "$own" in ''|127.*|localhost) ;; *) return 0 ;; esac
+  case "$own" in
+    ''|127.*|localhost) ;;
+    # v0.1.0 set this for the Silo plugin. Other machines can't reach it.
+    "$(docker_address)") moved=yes ;;
+    *) return 0 ;;
+  esac
   own=$(ip -4 route get "$proxy" 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n 1)
   [ "$own" != "$proxy" ] || die "$proxy is this machine itself. To block here: ./setup.sh --block"
   private_ipv4 "$own" || die "Couldn't find out which private address this machine has for $proxy. If you know it, set
@@ -394,8 +399,8 @@ connect_proxy() {
   fi
   cat <<E
 
-Now run this on the proxy, $proxy. It needs Linux and Docker there. Treat it like a
-password, because there's a key in it.
+Now run this on the proxy, $proxy. It needs Linux and Docker there. Without Docker,
+see docs/proxy.md. Treat it like a password, because there's a key in it.
 
 docker rm -f crowdsec-for-silo-proxy crowdsec-for-silo-proxy-bouncer-1 2>/dev/null
 docker run -d --name crowdsec-for-silo-proxy --restart unless-stopped --network host \\
@@ -544,7 +549,7 @@ blocking containers. If you changed HELPER_ADDRESS in .env yourself, check that 
   code="$url#$(setting PLUGIN_KEY)"
 }
 
-container= allow= ask=yes block=no plugin=no no_plugin=no changes= proxy= own= sharing= line= code= new_code=no
+container= allow= ask=yes block=no plugin=no no_plugin=no changes= proxy= own= moved=no sharing= line= code= new_code=no
 [ -t 0 ] || ask=no
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -676,6 +681,9 @@ This replaces the code from v0.1.0. When the plugin accepts the new one, delete 
 E
   fi
 elif [ "$plugin" = no ]; then
+  if [ "$moved" = yes ] && crowdsec cscli bouncers inspect silo-plugin >/dev/null 2>&1; then
+    printf "\nIf the Silo plugin still has its connection code from v0.1.0, that doesn't work any more.\n"
+  fi
   printf '\nTo see all this inside Silo too: ./setup.sh --plugin\n'
 fi
 exit "$result"

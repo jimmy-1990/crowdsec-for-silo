@@ -34,7 +34,10 @@ var done = map[string]string{
 	"upload":  "The blocklist was added. If there was one from a file with that name, this one replaced it.",
 	"share":   "Sharing is on now. The community blocklist can take up to two hours to arrive.",
 	"unproxy": "The proxy was removed from CrowdSec's list. Its key doesn't work any more.",
-	"unshare": "Sharing is off now. The community blocklist is removed within a minute.",
+	// A proxy asks for the lists every minute.
+	"listproxy":   "The proxy blocks your lists again within about 2 minutes, or a few more for millions of entries.",
+	"unlistproxy": "The proxy stops blocking your lists within about 2 minutes. Bans still work there.",
+	"unshare":     "Sharing is off now. The community blocklist is removed within a minute.",
 }
 
 // lengths are the choices for how long a ban lasts.
@@ -59,7 +62,7 @@ type change struct {
 	Longer *bool `json:"longer,omitempty"`
 	// The link of a blocklist.
 	URL string `json:"url,omitempty"`
-	// The proxy to remove.
+	// The proxy to remove, or to give or not give the lists.
 	Name string `json:"name,omitempty"`
 }
 

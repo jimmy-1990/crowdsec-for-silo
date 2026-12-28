@@ -154,6 +154,11 @@ def check_proxy(b):
     b.expect("the proxy was removed", lambda: "doesn't accept" in b.logs() and "silo-blocklists" not in b.tables())
     b.write("proxies", "proxy-192.168.1.20\n")
     b.expect("and is back", lambda: "203.0.113.40" in b.blocked())
+    b.write("proxies-off", "proxy-192.168.1.20\n")
+    b.expect("the lists are switched off there", lambda: b.says() == "" and "silo-blocklists" not in b.tables())
+    b.expect("bans still work", lambda: "crowdsec6-silo" in b.tables())
+    b.write("proxies-off", "")
+    b.expect("and on again", lambda: "203.0.113.40" in b.blocked())
     (b.settings / "blocklist").unlink()
     b.expect("all lists were removed", lambda: "silo-blocklists" not in b.tables())
 

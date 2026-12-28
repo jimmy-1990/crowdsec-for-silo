@@ -7,12 +7,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -24,6 +26,7 @@ import (
 const (
 	proxiesFile = "proxies"       // the names of the proxies that may have it, from the helper
 	askedFile   = "proxies-asked" // what each of them blocks, for the helper
+	offFile     = "proxies-off"   // the names of those that shouldn't block it, from the helper
 
 	proxyPrefix = "proxy-" // setup.sh puts it before the proxy's address
 
@@ -98,6 +101,15 @@ func newListsHandler(folder, key string) http.Handler {
 			return
 		}
 		note(who, r.Header.Get("Blocked"))
+		off, err := os.ReadFile(filepath.Join(folder, offFile))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			failed(err)
+			return
+		}
+		if slices.Contains(strings.Fields(string(off)), who) {
+			w.WriteHeader(http.StatusNoContent) // then it also removes what it has
+			return
+		}
 		f, err := os.Open(filepath.Join(folder, blocklistFile))
 		if errors.Is(err, os.ErrNotExist) {
 			w.WriteHeader(http.StatusNoContent)
@@ -150,6 +162,36 @@ func serveLists() {
 	log.Fatal(server.ListenAndServe())
 }
 
+// getsLists says whether it's a proxy from setup.sh, so that it can have the lists.
+func (b bouncer) getsLists() bool {
+	return b.own && strings.HasPrefix(b.Name, proxyPrefix) && !strings.ContainsAny(b.Name, " \t\r\n")
+}
+
+// setProxyLists chooses whether a proxy blocks the lists. It gets the bans either way.
+func (c *crowdsec) setProxyLists(ctx context.Context, name string, on bool) error {
+	all, err := c.bouncers(ctx)
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(all, func(b bouncer) bool { return b.Name == name && b.getsLists() }) {
+		return refusal(fmt.Sprintf("%q isn't a proxy that can get the blocklists", name))
+	}
+	return c.turnLists(name, on)
+}
+
+func (c *crowdsec) turnLists(name string, on bool) error {
+	off := strings.Fields(c.setting(offFile))
+	if slices.Contains(off, name) != on {
+		return nil
+	}
+	if on {
+		off = slices.DeleteFunc(off, func(n string) bool { return n == name })
+	} else {
+		off = append(off, name)
+	}
+	return c.set(offFile, strings.Join(off, "\n")+"\n")
+}
+
 // shareProxies tells the container above which proxies may have the lists. A key that was
 // removed from CrowdSec doesn't work there either.
 func (c *crowdsec) shareProxies(ctx context.Context) error {
@@ -164,7 +206,7 @@ func (c *crowdsec) shareProxies(ctx context.Context) error {
 	}
 	var names strings.Builder
 	for _, b := range all {
-		if b.own && strings.HasPrefix(b.Name, proxyPrefix) && !strings.ContainsAny(b.Name, " \t\r\n") {
+		if b.getsLists() {
 			names.WriteString(b.Name + "\n")
 		}
 	}
@@ -178,13 +220,20 @@ func (c *crowdsec) shareProxies(ctx context.Context) error {
 func (c *crowdsec) proxyLists(all []bouncer) {
 	latest := map[string]asked{}
 	_ = json.Unmarshal([]byte(c.setting(askedFile)), &latest) // missing until one asks
+	off := strings.Fields(c.setting(offFile))
 	for i, b := range all {
 		if b.Name == ourBouncer || !b.Connected {
 			continue
 		}
+		all[i].CanSwitch = b.getsLists()
 		last, ok := latest[b.Name]
+		ok = ok && time.Since(last.At) <= askedFor
 		switch {
-		case !ok || time.Since(last.At) > askedFor:
+		case slices.Contains(off, b.Name) && ok && last.Blocked != "":
+			all[i].Lists = "ending"
+		case slices.Contains(off, b.Name):
+			all[i].Lists = "off"
+		case !ok:
 			all[i].Lists = "none"
 		case c.blocklists.isCurrent(last.Blocked):
 			all[i].Lists = "new"

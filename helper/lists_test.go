@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -53,6 +54,11 @@ func TestListsForProxies(t *testing.T) {
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/v1/status", nil))
 	expect("another question", w, 404, "404 page not found\n")
+	write(t, dir, offFile, "proxy-192.168.1.20\n")
+	expect("switched off", ask(right, version), 204, "")
+	expect("another one isn't", ask(proxyKey("secret", "proxy-192.168.1.21"), ""), 200, list)
+	write(t, dir, offFile, "\n")
+	expect("switched on again", ask(right, ""), 200, list)
 	old := time.Now().Add(-listFor - time.Minute)
 	if err := os.Chtimes(filepath.Join(dir, blocklistFile), old, old); err != nil {
 		t.Fatal(err)
@@ -133,7 +139,47 @@ func TestProxyLists(t *testing.T) {
 	}
 	expect("old")
 
+	choose := func(action, name string) error {
+		return c.change(t.Context(), change{Action: action, Name: name})
+	}
+	for _, name := range []string{"proxy-192.168.1.20", "proxy-192.168.1.20", "proxy-192.168.1.22"} {
+		if err := choose("unlistproxy", name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := c.setting(offFile); got != "proxy-192.168.1.20\nproxy-192.168.1.22\n" {
+		t.Errorf("switched off %q", got)
+	}
+	expect("ending")
+	if got := ask(version); got != "" {
+		t.Errorf("a proxy still gets %q", got)
+	}
+	ask("")
+	expect("off")
+	if err := choose("listproxy", "proxy-192.168.1.20"); err != nil {
+		t.Fatal(err)
+	}
+	expect("old")
+	var problem refusal
+	for _, name := range []string{"mine", "silo", "proxy-192.168.1.21", "proxy-192.168.1.23", ""} {
+		if err := choose("unlistproxy", name); !errors.As(err, &problem) {
+			t.Errorf("%q: %v", name, err)
+		}
+	}
+	s, err := c.status(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range s.Bouncers {
+		if b.CanSwitch != (b.Name == "proxy-192.168.1.20") {
+			t.Errorf("%s: %v", b.Name, b.CanSwitch)
+		}
+	}
+
 	if err := c.removeProxy(t.Context(), "proxy-192.168.1.22"); err != nil {
 		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(c.setting(offFile)); got != "" {
+		t.Errorf("still switched off after it was removed: %q", got)
 	}
 }

@@ -35,7 +35,7 @@ type change struct {
 	Slow     *int   `json:"slow"`     // for limits, see setLimits
 	Longer   *bool  `json:"longer"`   // for limits, see setLimits
 	URL      string `json:"url"`      // for list and unlist
-	Name     string `json:"name"`     // for unproxy
+	Name     string `json:"name"`     // for unproxy, listproxy and unlistproxy
 }
 
 // refusal is an error that the admin can do something about, so they get to see it.
@@ -70,6 +70,10 @@ func (c *crowdsec) change(ctx context.Context, want change) error {
 		err = c.blocklists.remove(want.URL)
 	case "unproxy":
 		err = c.removeProxy(ctx, want.Name)
+	case "listproxy":
+		err = c.setProxyLists(ctx, want.Name, true)
+	case "unlistproxy":
+		err = c.setProxyLists(ctx, want.Name, false)
 	case "limits":
 		err = c.setLimits(ctx, want.Attempts, want.Seconds, want.Slow, want.Longer)
 	case "share":
@@ -214,6 +218,9 @@ func (c *crowdsec) removeProxy(ctx context.Context, name string) error {
 	}
 	if err := c.do(ctx, "bouncers", "delete", "--", name); err != nil {
 		return err
+	}
+	if err := c.turnLists(name, true); err != nil { // for the case that it's set up again
+		log.Print(err)
 	}
 	if err := c.shareProxies(ctx); err != nil {
 		log.Print(err) // it's tried again within a minute
