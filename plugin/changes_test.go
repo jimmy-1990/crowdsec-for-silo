@@ -272,6 +272,28 @@ func TestLookup(t *testing.T) {
 	}
 }
 
+func TestBlocklistsAtProxies(t *testing.T) {
+	show := func(blocking string, proxies ...string) string {
+		var all []string
+		for _, p := range proxies {
+			name, lists, _ := strings.Cut(p, " ")
+			all = append(all, fmt.Sprintf(`{"name":%q,"address":"192.168.1.99","last_pull":"2026-01-02T03:04:05Z","connected":true%s}`, name, lists))
+		}
+		body := strings.Replace(fmt.Sprintf(editable, strings.Join(all, ","), true), `"blocking":"off"`, `"blocking":"`+blocking+`"`, 1)
+		return helperPage(t, 200, strings.Replace(body, `"lists":[]`, `"lists":[{"url":"file:own.txt","entries":1,"updated":"2026-01-02T03:04:05Z"}]`, 1))
+	}
+	const at = "proxy-192.168.1.20"
+	page := show("off", at+` ,"lists":"new"`)
+	mustContain(t, page, at+" blocks these lists.", "these lists don't block anyone here.")
+	page = show("off", at+` ,"lists":"none"`, `mine ,"lists":"none"`)
+	mustContain(t, page, "these lists don't block anyone.", at+" doesn't block these lists", "<code>./setup.sh --proxy 192.168.1.20</code>",
+		"mine doesn't block these lists", "<code>./setup.sh --proxy ADDRESS</code> in the crowdsec-for-silo folder on Silo's machine, with the proxy's private address.")
+	mustContain(t, show("on", `silo ,"lists":""`, at+` ,"lists":"old"`), at+" doesn't use the newest version of these lists yet")
+	if page = show("on", at); strings.Contains(page, at+" doesn't") || strings.Contains(page, at+" blocks") {
+		t.Error("v0.7.0's helper doesn't know that")
+	}
+}
+
 func TestBlocklists(t *testing.T) {
 	show := func(blocking, blocked, lists string, changes bool) string {
 		body := strings.Replace(fmt.Sprintf(editable, "", changes), `"blocking":"off"`, `"blocking":"`+blocking+`","lists_blocked":`+blocked, 1)

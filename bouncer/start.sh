@@ -3,6 +3,7 @@
 # helper writes "on" or "off" to /settings/blocking. Without that file, it's on.
 # While it's on, this also blocks the blocklists from that page, see blocklist.sh.
 # On or off, it lists this machine's open ports for that page, see ports.sh.
+# On a proxy, it's always on, and lists.sh gets the blocklists.
 set -eu
 switch=/settings/blocking
 state=/settings/bouncer # what it is now, or no file if this isn't running
@@ -80,8 +81,19 @@ list_ports() {
 }
 
 if [ ! -d /settings ]; then # on a proxy
-  nft -f /etc/ipv6.nft
-  exec /usr/local/bin/crowdsec-firewall-bouncer -c /etc/bouncer.yaml
+  if [ -z "${LISTS_PORT-}" ]; then # started with a command from before v0.8.0
+    nft -f /etc/ipv6.nft
+    exec /usr/local/bin/crowdsec-firewall-bouncer -c /etc/bouncer.yaml
+  fi
+  trap 'stop_loading; stop; exit 0' TERM INT
+  start
+  /lists.sh &
+  loading=$!
+  while kill -0 "$pid" 2>/dev/null && kill -0 "$loading" 2>/dev/null; do
+    sleep 2 &
+    wait $! || true
+  done
+  exit 1 # Docker starts it again
 fi
 
 trap 'rm -f "$state" "$applied" "$ports"; stop_loading; stop; /blocklist.sh unload; exit 0' TERM INT

@@ -99,6 +99,7 @@ If you allowed changes, you can do these on the page:
   banned for longer each time.
 - Turn blocking on and off, and sharing with CrowdSec.
 - Block everyone on a blocklist, from a link or from your own file. Links are downloaded again every day.
+  A reverse proxy on another machine can block them too.
 - Check whether an address is blocked, and why.
 - See which ports are open on the machine that runs Silo, and what uses them.
 

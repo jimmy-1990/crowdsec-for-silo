@@ -4,7 +4,7 @@ LABEL org.opencontainers.image.source=https://github.com/jimmy-1990/crowdsec-for
 LABEL org.opencontainers.image.description="CrowdSec's firewall bouncer, set up for crowdsec-for-silo. Unofficial."
 ARG TARGETARCH
 ARG VERSION=v0.0.38
-RUN apk add --no-cache nftables iproute2-ss
+RUN apk add --no-cache nftables iproute2-ss curl
 RUN set -eu; \
     arch="${TARGETARCH:-$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')}"; \
     case "$arch" in \
@@ -21,6 +21,7 @@ COPY config.yaml /etc/bouncer.yaml
 COPY ipv6.nft /etc/ipv6.nft
 COPY THIRD_PARTY_LICENSES.txt /THIRD_PARTY_LICENSES.txt
 COPY blocklist.sh /blocklist.sh
+COPY lists.sh /lists.sh
 COPY ports.sh /ports.sh
 COPY start.sh /start.sh
 ENTRYPOINT ["/start.sh"]

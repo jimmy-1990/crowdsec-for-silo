@@ -1,0 +1,27 @@
+# For a reverse proxy without Docker: blocks the blocklists from Silo's CrowdSec page there.
+# How to install it: docs/proxy.md
+[Unit]
+Description=Blocklists from Silo's CrowdSec page
+Wants=network-online.target
+After=network-online.target nftables.service
+
+[Service]
+# LAPI_ADDRESS, LISTS_PORT and BOUNCER_KEY
+EnvironmentFile=/etc/silo-blocklists.env
+Environment=LISTS_FOLDER=/var/lib/silo-blocklists
+StateDirectory=silo-blocklists
+StateDirectoryMode=0700
+ExecStart=/opt/silo-blocklists/lists.sh
+Restart=always
+RestartSec=10
+# It only needs to change the firewall.
+CapabilityBoundingSet=CAP_NET_ADMIN
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

@@ -19,6 +19,9 @@
 - **Bigger blocklists**: all lists together can now have 5 million entries instead of 500,000. The page says
   so if there isn't enough memory for that.
 - **Your own blocklist**: you can now upload one as a file.
+- **Blocklists at a reverse proxy**: a proxy on another machine now blocks your lists too, for all of its
+  sites. If you already have one, run `./setup.sh --proxy` with its address again, then the command that it
+  prints. Without Docker on the proxy, see [docs/proxy.md](docs/proxy.md#without-docker-on-the-proxy).
 - **If Silo's container gets a new name**, `./setup.sh --container NAME` now switches to it. Before, that only
   worked the first time.
 - **Fixed**: right after changing a limit, the page could say for a moment that CrowdSec isn't answering.

@@ -502,10 +502,15 @@ func (b *blocklists) list() []blocklist {
 
 // blocked says whether the bouncer uses the lists as they are now.
 func (b *blocklists) blocked() bool {
+	now, err := os.ReadFile(filepath.Join(b.folder, blockedFile))
+	return err == nil && b.isCurrent(strings.TrimPrefix(strings.TrimSpace(string(now)), "# "))
+}
+
+// isCurrent says whether that's the version of the lists as they are now.
+func (b *blocklists) isCurrent(version string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	now, err := os.ReadFile(filepath.Join(b.folder, blockedFile))
-	return err == nil && b.first != "" && strings.TrimSpace(string(now)) == b.first
+	return b.first != "" && "# "+version == b.first
 }
 
 // with returns the lists that have this address.

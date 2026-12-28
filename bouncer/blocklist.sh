@@ -9,11 +9,12 @@
 # per line. They don't go through CrowdSec: it's slow with this many, its bouncer can't block
 # ranges, and it can miss that an address was removed.
 # If it can't load them, the old ones stay and /settings/blocklist-failed says why: "memory" and
-# how many MB it needs, or "other". The helper reads that.
+# how many MB it needs, or "other". The helper reads that. On a proxy, lists.sh uses this with a
+# folder of its own.
 set -eu
-list=/settings/blocklist
-failed=/settings/blocklist-failed
-temp=/tmp/blocklist
+list=${LISTS_FOLDER:-/settings}/blocklist
+failed=${LISTS_FOLDER:-/settings}/blocklist-failed
+temp=${LISTS_FOLDER:-/tmp}/blocklist-parts
 name=silo-blocklists
 
 table_exists() { nft list tables inet | grep -qxF "table inet $1"; }
@@ -48,7 +49,7 @@ enough_memory() {
 load() {
   reason=other new=
   trap 'if [ -n "$new" ]; then remove "$new"; fi; echo "$reason" > "$failed"' EXIT
-  trap 'trap - EXIT; if [ -n "$new" ]; then remove "$new"; fi; exit 1' TERM # start.sh changed its mind
+  trap 'trap - EXIT; if [ -n "$new" ]; then remove "$new"; fi; exit 1' TERM # there's a newer version, or this has to stop
   enough_memory
   rm -rf "$temp"
   mkdir "$temp"
