@@ -19,7 +19,12 @@ func TestParseList(t *testing.T) {
 	const text = "\ufeff# comment\r\n203.0.113.9\r\n203.0.113.8 # same block\n\n203.0.113.10\t7\n198.51.100.0/24 ; SBL1\n" +
 		"\"192.0.2.4\",80,x\n203.0.114.1-203.0.114.9\n2a00:1450::7\n2a00:1450:0:1::/64\nip,port\n10.1.2.3\n192.168.0.0/16\n0.0.0.0/0\n" +
 		"203.0.113.11:80\n::/0\nfe80::1\n100.64.1.1\n9.0.0.0-11.0.0.0\n203.0.113.9-203.0.113.1\n172.15.255.255-172.16.0.5\n"
-	all, entries, skipped, err := parseList(strings.NewReader(text), 100)
+	var all []span
+	keep := func(some []span) error {
+		all = append(all, some...)
+		return nil
+	}
+	entries, skipped, err := parseList(strings.NewReader(text), 100, keep)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,12 +33,11 @@ func TestParseList(t *testing.T) {
 		t.Errorf("%d entries, %d skipped\ngot  %v\nwant %s", entries, skipped, all, want)
 	}
 	for _, bad := range []string{"", "# nothing\n", "<!doctype html>\n<p>203.0.113.9</p>\n", "10.0.0.1\n", "a\nb\n203.0.113.9\n", strings.Repeat("x", 100_000)} {
-		var problem refusal
-		if _, _, _, err := parseList(strings.NewReader(bad), 100); !errors.As(err, &problem) {
+		if _, _, err := parseList(strings.NewReader(bad), 100, keep); !errors.Is(err, errNoList) {
 			t.Errorf("%.20q: %v", bad, err)
 		}
 	}
-	if _, _, _, err := parseList(strings.NewReader("203.0.113.9\n203.0.113.10\n"), 1); !errors.Is(err, errTooMany) {
+	if _, _, err := parseList(strings.NewReader("203.0.113.9\n203.0.113.10\n"), 1, keep); !errors.Is(err, errTooMany) {
 		t.Errorf("too many: %v", err)
 	}
 }
@@ -66,6 +70,21 @@ func TestSpans(t *testing.T) {
 		}
 		if !slices.Equal(merge(slices.Clone(left)), left) {
 			t.Fatalf("not merged: %v", left)
+		}
+
+		// The same with streams, from two lists. Reading what was written has to change nothing.
+		more, _ := pick()
+		one := merge(append(slices.Clone(all), more...))
+		var text strings.Builder
+		if err := writeSpans(&text, together(streamOf(all), streamOf(nil), streamOf(more)).except(holes)); err != nil {
+			t.Fatal(err)
+		}
+		var got []span
+		if err := readSpans(strings.NewReader(text.String())).each(func(s span) bool {
+			got = append(got, s)
+			return true
+		}); err != nil || !slices.Equal(got, without(one, holes)) {
+			t.Fatalf("%v and %v without %v is %v as a stream, %v", all, more, holes, got, err)
 		}
 	}
 }
@@ -226,8 +245,9 @@ func TestRefusesLists(t *testing.T) {
 func TestAllListsTogether(t *testing.T) {
 	lines := 5
 	c, _ := fake(t, &lines)
+	c.blocklists.most = 5 * partSize
 	var twoApart strings.Builder // no two touch, so nothing gets merged
-	for i := range maxEntries/2 + 1 {
+	for i := range c.blocklists.most/2 + 1 {
 		a := 20<<24 + i*2
 		_, _ = fmt.Fprintf(&twoApart, "%d.%d.%d.%d\n", a>>24, a>>16&255, a>>8&255, a&255)
 	}
@@ -251,9 +271,71 @@ func TestAllListsTogether(t *testing.T) {
 	if l := c.blocklists.list(); err == nil && len(l) == 3 && l[2].Problem != "" {
 		err = errors.New(l[2].Problem)
 	}
-	if err == nil || !strings.Contains(err.Error(), "500,000") {
+	if err == nil || !strings.Contains(err.Error(), "5 million") {
 		t.Errorf("too many: %v", err)
 	}
+}
+
+func TestUpload(t *testing.T) {
+	lines := 5
+	c, dir := fake(t, &lines)
+	from := site(t, c, map[string]string{"/a": "203.0.113.9\n"})
+	if err := errors.Join(c.change(t.Context(), change{Action: "list", URL: from + "/a"}), c.upload("my list.txt", "203.0.113.20\n203.0.113.21\n")); err != nil {
+		t.Fatal(err)
+	}
+	blocks := func(want string) {
+		t.Helper()
+		if _, rest, _ := strings.Cut(strings.TrimSpace(c.setting(blocklistFile)), "\n"); rest != want {
+			t.Errorf("blocks %q, want %q", rest, want)
+		}
+	}
+	blocks("203.0.113.9\n203.0.113.20-203.0.113.21")
+	if err := c.upload("my list.txt", "203.0.113.30\n"); err != nil { // replaces it
+		t.Fatal(err)
+	}
+	blocks("203.0.113.9\n203.0.113.30")
+
+	refused := func(name, text, why string) {
+		t.Helper()
+		var problem refusal
+		if err := c.upload(name, text); !errors.As(err, &problem) || !strings.Contains(string(problem), why) {
+			t.Errorf("%q: %v", name, err)
+		}
+	}
+	refused("", "203.0.113.9\n", "needs a name")
+	refused("a\nb", "203.0.113.9\n", "needs a name")
+	refused(strings.Repeat("a", 101), "203.0.113.9\n", "needs a name")
+	refused("new.txt", "hello\n", "one address or range per line")
+	refused("my list.txt", "", "one address or range per line")
+	c.blocklists.most = 2
+	refused("new.txt", "203.0.113.40\n203.0.113.42\n", "5 million")
+	refused("my list.txt", "203.0.113.40\n203.0.113.42\n", "5 million")
+	l := c.blocklists.list()
+	if len(l) != 2 || l[1].URL != "file:my list.txt" || l[1].Entries != 1 || l[1].Updated == nil {
+		t.Errorf("lists: %+v", l)
+	}
+	blocks("203.0.113.9\n203.0.113.30")
+
+	// Nobody can download it again.
+	c.blocklists = newBlocklists(dir, c.blocklists.client, c.never)
+	for i := range c.blocklists.all {
+		c.blocklists.all[i].Tried = time.Now().Add(-25 * time.Hour)
+	}
+	c.blocklists.follow(t.Context())
+	if l := c.blocklists.list(); l[1].Problem != "" {
+		t.Errorf("tried to download it: %+v", l)
+	}
+	if err := c.change(t.Context(), change{Action: "unlist", URL: "file:my list.txt"}); err != nil {
+		t.Error(err)
+	}
+	blocks("203.0.113.9")
+	if left, _ := filepath.Glob(filepath.Join(dir, "list-*")); len(left) != 1 {
+		t.Errorf("left behind: %q", left)
+	}
+	for i := range maxLists - 1 {
+		c.blocklists.all = append(c.blocklists.all, blocklist{URL: fmt.Sprint(i)})
+	}
+	refused("new.txt", "203.0.113.40\n", "more than 20")
 }
 
 func TestLookup(t *testing.T) {

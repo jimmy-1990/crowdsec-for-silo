@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"html"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -34,7 +36,7 @@ func changeable(t *testing.T, status int, answer string) (*server, *[]string) {
 		switch r.Method + " " + r.URL.Path {
 		case "GET /v1/status":
 			_, _ = fmt.Fprintf(w, editable, "", true)
-		case "POST /v1/change", "POST /v1/find", "POST /v1/lookup":
+		case "POST /v1/change", "POST /v1/find", "POST /v1/lookup", "POST /v1/upload":
 			body, _ := io.ReadAll(r.Body)
 			*got = append(*got, string(body))
 			w.WriteHeader(status)
@@ -244,8 +246,8 @@ func TestLookup(t *testing.T) {
 		"private": {200, `{"address":"10.0.0.9","private":true}`, []string{"10.0.0.9 is a private address"}, []string{"To let it in"}},
 		"never": {200, `{"address":"203.0.113.9","never":"203.0.113.0/24","bans":[],"lists":["https://a.example/x"]}`,
 			[]string{"never banned, because 203.0.113.0/24 is on the never-ban list"}, []string{"a.example", "To let it in"}},
-		"blocked": {200, `{"address":"203.0.113.9","bans":[` + ban + `],"lists":["https://a.example/<x>"]}`,
-			[]string{"203.0.113.9 is banned for another 1 h 0 min: Password guessing.", "203.0.113.9 is on your blocklist <code>https://a.example/&lt;x&gt;</code>",
+		"blocked": {200, `{"address":"203.0.113.9","bans":[` + ban + `],"lists":["https://a.example/<x>","file:my.txt"]}`,
+			[]string{"203.0.113.9 is banned for another 1 h 0 min: Password guessing.", "203.0.113.9 is on your blocklist <code>https://a.example/&lt;x&gt;</code>", "<code>my.txt (uploaded)</code>",
 				"To let it in", "Blocking is off, so for now it isn't blocked"}, nil},
 		"refused":  {422, "Look for a single address", []string{`role="alert">Look for a single address.`, `value="203.0.113.9"`}, []string{"Nothing here blocks"}},
 		"not JSON": {200, `<html>`, []string{"can&#39;t read the helper&#39;s answer"}, []string{"Nothing here blocks"}},
@@ -317,6 +319,58 @@ func TestBlocklists(t *testing.T) {
 	s, _ := changeable(t, 422, "No list there")
 	form := url.Values{"token": {tokenOn(t, string(get(t, s, "/status", "admin").GetBody()))}, "action": {"list"}, "url": {"https://a.example/x"}}
 	mustContain(t, string(post(t, s, "1", "admin", form).GetBody()), "No list there.", ` value="https://a.example/x"></label>`)
+}
+
+func TestUpload(t *testing.T) {
+	const field = `<input name="file" type="file" required>`
+	if old := helperPage(t, 200, fmt.Sprintf(editable, "", true)); strings.Contains(old, field) || strings.Contains(old, "A file can have") {
+		t.Error("offers what the helper can't do")
+	}
+	page := helperPage(t, 200, strings.Replace(fmt.Sprintf(editable, "", true), `"lists":[]`,
+		`"can_upload":true,"lists":[{"url":"file:my <list>.txt","entries":7,"skipped":0,"updated":"2026-01-02T03:04:05Z","problem":""}]`, 1))
+	mustContain(t, page, field, "<td>my &lt;list&gt;.txt (uploaded)</td>", `name="url" value="file:my &lt;list&gt;.txt"`, `aria-label="Remove the blocklist my`)
+
+	// The way a browser sends it.
+	send := func(s *server, token, name, text, contentType string) *pluginv1.HandleHTTPResponse {
+		var body bytes.Buffer
+		form := multipart.NewWriter(&body)
+		_ = form.WriteField("token", token)
+		_ = form.WriteField("action", "upload")
+		file, err := form.CreateFormFile("file", name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.WriteString(file, text)
+		_ = form.Close()
+		if contentType == "" {
+			contentType = form.FormDataContentType()
+		}
+		resp, err := s.Handle(t.Context(), &pluginv1.HandleHTTPRequest{Method: "POST", Path: "/change", Body: body.Bytes(),
+			Headers: map[string]string{"X-Silo-User-Id": "1", "X-Silo-User-Role": "admin", "Content-Type": contentType}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+	token := func(s *server) string { return tokenOn(t, string(get(t, s, "/status", "admin").GetBody())) }
+	s, got := changeable(t, 204, "")
+	if resp := send(s, token(s), "a.txt", "203.0.113.9\n", ""); resp.GetHeaders()["Location"] != "status?done=upload" || done["upload"] == "" {
+		t.Errorf("got %v", resp)
+	}
+	if len(*got) != 1 || (*got)[0] != `{"name":"a.txt","text":"203.0.113.9\n"}` {
+		t.Errorf("sent %q", *got)
+	}
+	*got = nil
+	mustContain(t, string(send(s, token(s), "", "", "").GetBody()), "Choose a file first.")
+	mustContain(t, string(send(s, "x", "a.txt", "203.0.113.9\n", "").GetBody()), "open for too long")
+	mustContain(t, string(send(s, token(s), "a.txt", "203.0.113.9\n", "multipart/form-data; boundary=other").GetBody()), "open for too long")
+	if len(*got) != 0 {
+		t.Errorf("sent %q", *got)
+	}
+	s, _ = changeable(t, 422, "That file isn't a plain list")
+	mustContain(t, string(send(s, token(s), "a.txt", "x", "").GetBody()), "That file isn&#39;t a plain list.")
+	s, _ = changeable(t, 404, "")
+	mustContain(t, string(send(s, token(s), "a.txt", "x", "").GetBody()), "It may need an update")
 }
 
 // Another website can send a form, but doesn't know the token.

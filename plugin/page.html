@@ -241,10 +241,10 @@
     <thead><tr><th>List</th><th>Entries</th><th>Updated</th>{{if .CanChange}}<th></th>{{end}}</tr></thead>
     <tbody>
 {{- range .Blocklists}}
-      <tr><td>{{.URL}}{{if .Problem}}<br><span class="note">The last download failed: {{.Problem}}.{{if .Updated}} The old list is still used.{{end}}</span>{{end}}</td>
+      <tr><td>{{.Name}}{{if .Problem}}<br><span class="note">The last download failed: {{.Problem}}.{{if .Updated}} The old list is still used.{{end}}</span>{{end}}</td>
       <td>{{if .Updated}}{{.Entries}}{{if .Skipped}} <span class="note">({{.Skipped}} left out)</span>{{end}}{{end}}</td>
       <td>{{if .Updated}}{{ago .Updated}}{{else if not .Problem}}Downloading{{end}}</td>
-{{- if $.CanChange}}<td><form method="post" action="change"><input type="hidden" name="token" value="{{$.Token}}"><input type="hidden" name="action" value="unlist"><input type="hidden" name="url" value="{{.URL}}"><button aria-label="Remove the blocklist {{.URL}}">Remove</button></form></td>{{end}}</tr>
+{{- if $.CanChange}}<td><form method="post" action="change"><input type="hidden" name="token" value="{{$.Token}}"><input type="hidden" name="action" value="unlist"><input type="hidden" name="url" value="{{.URL}}"><button aria-label="Remove the blocklist {{.Name}}">Remove</button></form></td>{{end}}</tr>
 {{- end}}
     </tbody>
   </table>
@@ -252,7 +252,7 @@
 {{- if ne .Blocking "on"}}
   <p class="note">Blocking is off on this machine, so for now these lists don't block anyone.</p>
 {{- else if not .ListsBlocked}}
-  <p class="note">The newest version of these lists isn't in use yet. That usually takes a few seconds. If it stays like this, run <code>./update.sh</code> in the crowdsec-for-silo folder, or look at: <code>docker compose logs bouncer</code></p>
+  <p class="note">The newest version of these lists isn't in use yet. That usually takes a few seconds, or a few minutes for millions of entries. If it stays like this, run <code>./update.sh</code> in the crowdsec-for-silo folder, or look at: <code>docker compose logs bouncer</code></p>
 {{- end}}
 {{- end}}
 {{- if .CanChange}}
@@ -263,7 +263,16 @@
       <input name="url" type="url" required placeholder="https://" autocomplete="off" spellcheck="false"{{if eq .Entered.Action "list"}} value="{{.Entered.URL}}"{{end}}></label>
     <button>Add</button>
   </form>
-  <p class="note">This takes a link to a plain list of addresses, and downloads it again every day. A good one to start with: <code>https://raw.githubusercontent.com/stamparm/ipsum/master/levels/3.txt</code>. All lists together can have 500,000 entries. Big lists often have addresses of ordinary people on them, so they can lock out someone you know. Private addresses and the ones under "Never banned" are never blocked. This only blocks at this machine's firewall, not at a proxy on another machine.</p>
+{{- if .CanUpload}}
+  <form method="post" action="change" enctype="multipart/form-data">
+    <input type="hidden" name="token" value="{{.Token}}">
+    <input type="hidden" name="action" value="upload">
+    <label>Or upload your own
+      <input name="file" type="file" required></label>
+    <button>Upload</button>
+  </form>
+{{- end}}
+  <p class="note">This takes a link to a plain list of addresses, and downloads it again every day. A good one to start with: <code>https://raw.githubusercontent.com/stamparm/ipsum/master/levels/3.txt</code>.{{if .CanUpload}} A file can have up to 3.5 MB, about 230,000 addresses. To change it, upload it again with the same name.{{end}} All lists together can have 5 million entries, and a million need about 170 MB of memory. Big lists often have addresses of ordinary people on them, so they can lock out someone you know. Private addresses and the ones under "Never banned" are never blocked. This only blocks at this machine's firewall, not at a proxy on another machine.</p>
 {{- end}}
 {{- end}}
 {{- else if and .CanChange .Limits}}
@@ -401,13 +410,16 @@
   // Keeps the page current, but doesn't wipe what someone is typing or close what they opened.
   // Asking for the page is enough to stay signed in: Silo gives plugin pages 5 minutes each time.
   const timer = setInterval(() => {
-    const typing = [...document.querySelectorAll('input[type=text], input[type=url], input[type=number], input[type=checkbox], select')].some(i =>
-      i === document.activeElement || (i.type === 'text' || i.type === 'url' ? i.value !== '' :
+    const typing = [...document.querySelectorAll('input[type=text], input[type=url], input[type=number], input[type=checkbox], input[type=file], select')].some(i =>
+      i === document.activeElement || (['text', 'url', 'file'].includes(i.type) ? i.value !== '' :
         i.type === 'number' ? i.value !== i.defaultValue :
         i.type === 'checkbox' ? i.checked !== i.defaultChecked : !i.selectedOptions[0].defaultSelected));
     if (typing || document.querySelector('#found, details[open]')) fetch('status').catch(() => {}); else location.replace('status');
   }, 60000);
   addEventListener('submit', () => clearInterval(timer));
+  // Silo refuses more than this, but doesn't say why.
+  document.querySelector('input[type=file]')?.addEventListener('change', event => event.target.setCustomValidity(
+    event.target.files[0]?.size > 3.5e6 ? 'This file is too big. Up to 3.5 MB work. For more, use a link.' : ''));
   // Silo doesn't tell plugins where a visitor comes from, but it logs that for every request,
   // with an ID that's also in its answer. So this makes a request and passes on the ID.
   const find = document.getElementById('find');

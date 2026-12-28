@@ -67,7 +67,7 @@ func (c *crowdsec) change(ctx context.Context, want change) error {
 	case "list":
 		err = c.blocklists.add(ctx, strings.TrimSpace(want.URL))
 	case "unlist":
-		err = c.blocklists.remove(ctx, want.URL)
+		err = c.blocklists.remove(want.URL)
 	case "unproxy":
 		err = c.removeProxy(ctx, want.Name)
 	case "limits":
@@ -85,6 +85,17 @@ func (c *crowdsec) change(ctx context.Context, want change) error {
 	}
 	if err == nil {
 		log.Printf("done for the plugin: %s %q, %d seconds, %d attempts", want.Action, cmp.Or(want.Address, want.Name), want.Seconds, want.Attempts)
+	}
+	return err
+}
+
+// upload adds a blocklist from a file.
+func (c *crowdsec) upload(name, text string) error {
+	c.changing.Lock()
+	defer c.changing.Unlock()
+	err := c.blocklists.upload(name, text)
+	if err == nil {
+		log.Printf("done for the plugin: upload %q", name)
 	}
 	return err
 }
@@ -169,7 +180,8 @@ func (c *crowdsec) allow(ctx context.Context, address string) error {
 	if err := c.do(ctx, "allowlists", "add", ourList, show(target)); err != nil {
 		return err
 	}
-	return c.blocklists.build(ctx)
+	c.blocklists.rebuild()
+	return nil
 }
 
 // unallow takes the address the way CrowdSec lists it.
@@ -180,7 +192,8 @@ func (c *crowdsec) unallow(ctx context.Context, address string) error {
 	if err := c.do(ctx, "allowlists", "remove", ourList, address); err != nil {
 		return err
 	}
-	return c.blocklists.build(ctx)
+	c.blocklists.rebuild()
+	return nil
 }
 
 // removeProxy makes CrowdSec forget a proxy that doesn't ask for bans any more. Its key stops

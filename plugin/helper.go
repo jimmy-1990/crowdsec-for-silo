@@ -57,6 +57,7 @@ type overview struct {
 
 	Blocklists []blocklist
 	CanList    bool // missing if the helper is from v0.5.0 or older
+	CanUpload  bool // missing if the helper is from v0.7.0 or older
 	// Whether this machine blocks the lists as they are now.
 	ListsBlocked bool
 
@@ -105,11 +106,24 @@ func (l limits) Lengths() string {
 
 // blocklist is one that someone added on this page.
 type blocklist struct {
-	URL     string     `json:"url"`
+	URL     string     `json:"url"` // or uploaded and the file's name
 	Entries int        `json:"entries"`
 	Skipped int        `json:"skipped"`
 	Updated *time.Time `json:"updated"` // missing until the first download is done
 	Problem string     `json:"problem"` // why the last download failed
+}
+
+// uploaded comes before the name of a list that someone uploaded.
+const uploaded = "file:"
+
+// Name is what the page calls it.
+func (b blocklist) Name() string { return listName(b.URL) }
+
+func listName(link string) string {
+	if name, ok := strings.CutPrefix(link, uploaded); ok {
+		return name + " (uploaded)"
+	}
+	return link
 }
 
 type helperBan struct {
@@ -160,6 +174,7 @@ type helperStatus struct {
 	CanFind      bool        `json:"can_find"`
 	Lists        []blocklist `json:"lists"`
 	ListsBlocked bool        `json:"lists_blocked"`
+	CanUpload    bool        `json:"can_upload"`
 	CanPorts     bool        `json:"can_ports"`
 	Ports        []port      `json:"ports"`
 	Problems     []problem   `json:"problems"` // missing if the helper is from v0.7.0 or older
@@ -200,7 +215,7 @@ func (s settings) overview(ctx context.Context) (overview, error) {
 		Troubles: h.troubles(), Checks: h.checks(),
 		Never: h.Never, NeverProblem: h.NeverProblem, CanChange: h.Changes, OldHelper: h.Never == nil,
 		Limits: h.Limits, Blocking: h.Blocking, Sharing: h.Sharing, CanFind: h.CanFind,
-		Blocklists: h.Lists, CanList: h.Lists != nil, ListsBlocked: h.ListsBlocked,
+		Blocklists: h.Lists, CanList: h.Lists != nil, CanUpload: h.CanUpload, ListsBlocked: h.ListsBlocked,
 		CanPorts: h.CanPorts, KnowsPorts: h.Ports != nil,
 	}
 	for _, p := range h.Ports {

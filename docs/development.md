@@ -49,12 +49,13 @@ python3 test/setup_test.py
 python3 test/run.py
 python3 test/problems_test.py
 python3 test/proxy_test.py
+python3 test/blocklist_test.py
 python3 test/check_test.py
 python3 test/install_test.py
 make -C plugin test e2e build
 ```
 
-The first six need Python 3.9 or newer, and all but the first need Docker. They use temporary
+The first seven need Python 3.9 or newer, and all but the first need Docker. They use temporary
 containers and leave your firewall's own rules alone. The install test runs privileged containers. The
 sign-in cases are in `test/lines.py`.
 

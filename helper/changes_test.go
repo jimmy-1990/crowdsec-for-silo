@@ -247,7 +247,7 @@ func TestChangeRequests(t *testing.T) {
 		h := newHandler("right", changes, nil, func(_ context.Context, c change) error {
 			got = append(got, c)
 			return answer
-		}, nil, nil)
+		}, nil, nil, nil)
 		req := httptest.NewRequest("POST", "/v1/change", strings.NewReader(body))
 		req.Header.Set("Authorization", "Bearer "+key)
 		w := httptest.NewRecorder()
@@ -274,6 +274,18 @@ func TestChangeRequests(t *testing.T) {
 	answer = refusal("because")
 	if a := ask(true, "right", body); a != "422 because" {
 		t.Errorf("refused: %q", a)
+	}
+	h := newHandler("right", true, nil, nil, nil, nil, func(name, text string) error {
+		if name != "a.txt" || len(text) != 1<<20 {
+			t.Errorf("%q with %d bytes", name, len(text))
+		}
+		return refusal("because")
+	})
+	req := httptest.NewRequest("POST", "/v1/upload", strings.NewReader(`{"name":"a.txt","text":"`+strings.Repeat("1", 1<<20)+`"}`))
+	req.Header.Set("Authorization", "Bearer right")
+	w := httptest.NewRecorder()
+	if h.ServeHTTP(w, req); w.Code != 422 || strings.TrimSpace(w.Body.String()) != "because" {
+		t.Errorf("a file: %d %s", w.Code, w.Body)
 	}
 	answer = errors.New("something private")
 	if a := ask(true, "right", body); a != "502 CrowdSec isn't answering" {

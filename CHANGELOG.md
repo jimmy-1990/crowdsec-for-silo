@@ -16,6 +16,9 @@
   If you allow changes, two of them have a button: never ban your proxy's address, and remove a proxy that
   you don't use any more.
   `./check.sh` finds more of them too.
+- **Bigger blocklists**: all lists together can now have 5 million entries instead of 500,000. The page says
+  so if there isn't enough memory for that.
+- **Your own blocklist**: you can now upload one as a file.
 - **If Silo's container gets a new name**, `./setup.sh --container NAME` now switches to it. Before, that only
   worked the first time.
 - **Fixed**: right after changing a limit, the page could say for a moment that CrowdSec isn't answering.

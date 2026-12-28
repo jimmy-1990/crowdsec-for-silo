@@ -146,10 +146,13 @@ func TestAgainstCrowdSec(t *testing.T) {
 	if _, err := host.Runtime().Configure(t.Context(), &pluginv1.ConfigureRequest{Config: config(t, address+"#"+testKey)}); err != nil {
 		t.Fatal(err)
 	}
-	ask := func(method, path, body string) *pluginv1.HandleHTTPResponse {
+	ask := func(method, path, body string, header ...string) *pluginv1.HandleHTTPResponse {
+		headers := map[string]string{"X-Silo-User-Id": "1", "X-Silo-User-Role": "admin"}
+		if len(header) == 2 {
+			headers[header[0]] = header[1]
+		}
 		resp, err := pluginv1.NewHttpRoutesClient(host.Conn()).Handle(t.Context(), &pluginv1.HandleHTTPRequest{
-			Method: method, Path: path, Body: []byte(body),
-			Headers: map[string]string{"X-Silo-User-Id": "1", "X-Silo-User-Role": "admin"},
+			Method: method, Path: path, Body: []byte(body), Headers: headers,
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -357,6 +360,17 @@ func TestAgainstCrowdSec(t *testing.T) {
 		t.Errorf("still there:\n%s", page)
 	}
 	docker(t, "exec", helper, "sh", "-c", "! ls /settings/list-* /settings/blocklist 2>/dev/null")
+	own := fmt.Sprintf("--x\r\nContent-Disposition: form-data; name=\"token\"\r\n\r\n%s\r\n--x\r\nContent-Disposition: form-data; name=\"action\"\r\n\r\nupload\r\n"+
+		"--x\r\nContent-Disposition: form-data; name=\"file\"; filename=\"own.txt\"\r\nContent-Type: text/plain\r\n\r\n%s\r\n--x--\r\n",
+		tokenOn(t, show()), strings.Repeat("203.0.113.77 # x\n", 200_000))
+	if resp := ask("POST", "/change", own, "Content-Type", "multipart/form-data; boundary=x"); resp.GetStatusCode() != http.StatusSeeOther {
+		t.Errorf("uploading a list: %s", resp.GetBody())
+	}
+	mustContain(t, show(), "<td>own.txt (uploaded)</td>")
+	mustContain(t, change("lookup", "203.0.113.77"), "203.0.113.77 is on your blocklist <code>own.txt (uploaded)</code>")
+	if page := link("unlist", "file:own.txt"); strings.Contains(page, "own.txt") {
+		t.Errorf("still there:\n%s", page)
+	}
 	mustContain(t, show(), "Open ports", "Not known yet")
 	docker(t, "exec", id, "sh", "-c", "echo 'port tcp 0.0.0.0 8000 /system.slice/docker.service' > /settings/ports")
 	mustContain(t, show(), "<td><span class=\"port\">8000/tcp</span></td><td>web <span class=\"note\">(container)</span></td>")

@@ -45,6 +45,8 @@ type status struct {
 	CanFind bool   `json:"can_find"` // helpers before v0.5.0 don't know find
 	// Missing in helpers before v0.6.0.
 	Lists []blocklist `json:"lists"`
+	// Helpers before v0.8.0 don't take a blocklist as a file.
+	CanUpload bool `json:"can_upload"`
 	// Whether the bouncer on this machine blocks them, as they are now.
 	ListsBlocked bool `json:"lists_blocked"`
 	// Helpers before v0.7.0 don't know which ports are open.
@@ -57,7 +59,7 @@ type status struct {
 	Checked bool `json:"checked"`
 }
 
-func newHandler(key string, changes bool, getStatus func(context.Context) (*status, error), makeChange func(context.Context, change) error, find func(context.Context, string) (*visitor, error), lookup func(context.Context, string) (*found, error)) http.Handler {
+func newHandler(key string, changes bool, getStatus func(context.Context) (*status, error), makeChange func(context.Context, change) error, find func(context.Context, string) (*visitor, error), lookup func(context.Context, string) (*found, error), upload func(string, string) error) http.Handler {
 	want := sha256.Sum256([]byte(key))
 	withKey := func(next http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
@@ -83,12 +85,12 @@ func newHandler(key string, changes bool, getStatus func(context.Context) (*stat
 		noCrowdSec(w, err)
 	}
 	// Reads what the plugin sent, or answers that it can't.
-	accept := func(w http.ResponseWriter, r *http.Request, to any) bool {
+	accept := func(w http.ResponseWriter, r *http.Request, most int64, to any) bool {
 		if !changes {
 			http.Error(w, "changes are off", http.StatusForbidden)
 			return false
 		}
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(to); err != nil {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, most)).Decode(to); err != nil {
 			http.Error(w, "not a change", http.StatusBadRequest)
 			return false
 		}
@@ -108,12 +110,12 @@ func newHandler(key string, changes bool, getStatus func(context.Context) (*stat
 			noCrowdSec(w, err)
 			return
 		}
-		s.Changes, s.CanFind = changes, true
+		s.Changes, s.CanFind, s.CanUpload = changes, true, true
 		answer(w, s)
 	}))
 	mux.HandleFunc("POST /v1/change", withKey(func(w http.ResponseWriter, r *http.Request) {
 		var c change
-		if !accept(w, r, &c) {
+		if !accept(w, r, 4<<10, &c) {
 			return
 		}
 		if err := makeChange(r.Context(), c); err != nil {
@@ -126,7 +128,7 @@ func newHandler(key string, changes bool, getStatus func(context.Context) (*stat
 		var want struct {
 			Request string `json:"request"`
 		}
-		if !accept(w, r, &want) {
+		if !accept(w, r, 4<<10, &want) {
 			return
 		}
 		v, err := find(r.Context(), want.Request)
@@ -140,7 +142,7 @@ func newHandler(key string, changes bool, getStatus func(context.Context) (*stat
 		var want struct {
 			Address string `json:"address"`
 		}
-		if !accept(w, r, &want) {
+		if !accept(w, r, 4<<10, &want) {
 			return
 		}
 		f, err := lookup(r.Context(), want.Address)
@@ -149,6 +151,20 @@ func newHandler(key string, changes bool, getStatus func(context.Context) (*stat
 			return
 		}
 		answer(w, f)
+	}))
+	mux.HandleFunc("POST /v1/upload", withKey(func(w http.ResponseWriter, r *http.Request) {
+		var file struct {
+			Name string `json:"name"`
+			Text string `json:"text"`
+		}
+		if !accept(w, r, 8<<20, &file) { // Silo takes about 4 MB, and JSON can make it longer
+			return
+		}
+		if err := upload(file.Name, file.Text); err != nil {
+			failed(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
 	}))
 	return mux
 }
@@ -174,7 +190,7 @@ func main() {
 	}()
 	server := &http.Server{
 		Addr:              ":8080",
-		Handler:           newHandler(key, os.Getenv("PLUGIN_CHANGES") == "yes", c.status, c.change, c.find, c.lookup),
+		Handler:           newHandler(key, os.Getenv("PLUGIN_CHANGES") == "yes", c.status, c.change, c.find, c.lookup, c.upload),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      30 * time.Second,

@@ -236,13 +236,13 @@ class Install(unittest.TestCase):
         """Asks the helper for a change, as the plugin does. Returns whether it was made."""
         return self.plugin_refusal(output, **change) == ""
 
-    def plugin_refusal(self, output, **change):
+    def plugin_refusal(self, output, path="change", **change):
         """Asks the helper for a change, and returns why it wasn't made, or nothing."""
         url, key = re.search(r"^  (http://\S+)#(\S+?)\r?$", output, re.M).groups()
         return self.host("docker exec -i silo-stack-silo-1 python -", input=f"""
 import urllib.error, urllib.request
 try:
-    urllib.request.urlopen(urllib.request.Request({url + "/v1/change"!r}, {json.dumps(change).encode()!r},
+    urllib.request.urlopen(urllib.request.Request({url + "/v1/" + path!r}, {json.dumps(change).encode()!r},
                                                   {{"Authorization": "Bearer {key}"}}), timeout=30)
 except urllib.error.HTTPError as e:
     print(e.code, e.read().decode())
@@ -371,7 +371,7 @@ except urllib.error.HTTPError as e:
             self.assertGreater(self.plugin_status(output)["lists"][0]["entries"], 0)
             # As if two visitors were on that list, too. The never-ban list wins.
             more = "198.18.79.33\n198.18.79.38-198.18.79.39\n2001:db8:79:8::-2001:db8:79:8:ffff:ffff:ffff:ffff\n"
-            self.host("docker compose --profile plugin exec -T helper sh -c 'tee -a /settings/list-*'", input=more)
+            self.assertEqual(self.plugin_refusal(output, path="upload", name="own.txt", text=more), "")
             self.assertTrue(self.plugin_change(output, action="allow", address="198.18.79.38"))
             for target in PUBLISHED, DIRECT:
                 self.wait(lambda: not self.reaches("198.18.79.39", target))
@@ -387,6 +387,7 @@ except urllib.error.HTTPError as e:
             self.assertTrue(self.plugin_change(output, action="block"))
             self.wait(lambda: not self.reaches("198.18.79.39"))
             self.assertTrue(self.plugin_change(output, action="unlist", url=link))
+            self.assertTrue(self.plugin_change(output, action="unlist", url="file:own.txt"))
             self.wait(lambda: self.reaches("198.18.79.39"))
             self.assertTrue(self.reaches("2001:db8:79:8::a"))
             self.add_blocklist(output, link)  # for removing the plugin

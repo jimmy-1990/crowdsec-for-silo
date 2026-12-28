@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"cmp"
 	"errors"
-	"fmt"
 	"io"
 	"net/netip"
 	"slices"
@@ -19,6 +18,11 @@ func (s span) String() string {
 		return s.from.String()
 	}
 	return s.from.String() + "-" + s.to.String()
+}
+
+// joins says whether the next one, which doesn't start earlier, overlaps with this or touches it.
+func (s span) joins(next span) bool {
+	return s.to.BitLen() == next.from.BitLen() && (next.from.Compare(s.to) <= 0 || s.to.Next() == next.from)
 }
 
 func spanOf(p netip.Prefix) span {
@@ -51,7 +55,7 @@ func merge(all []span) []span {
 	for _, s := range all {
 		if len(merged) > 0 {
 			last := &merged[len(merged)-1]
-			if last.to.BitLen() == s.from.BitLen() && (s.from.Compare(last.to) <= 0 || last.to.Next() == s.from) {
+			if last.joins(s) {
 				if s.to.Compare(last.to) > 0 {
 					last.to = s.to
 				}
@@ -97,13 +101,25 @@ func contains(all []span, a netip.Addr) bool {
 	return found || i > 0 && all[i-1].to.Compare(a) >= 0
 }
 
-var errTooMany = errors.New("too many entries")
+const partSize = 100_000
+
+var (
+	errTooMany = errors.New("too many entries")
+	errNoList  = errors.New("not a list of addresses")
+)
 
 // parseList reads the usual kinds of blocklists: one address or range per line, or in the
 // first column, with comments. It also returns how many entries it took, and how many it left
-// out because they're no address, not public, or far too big.
-func parseList(r io.Reader, most int) (all []span, entries, skipped int, err error) {
+// out because they're no address, not public, or far too big. A list can have millions, so it
+// doesn't keep them: each part gets a few, sorted like merge does it.
+func parseList(r io.Reader, most int, part func([]span) error) (entries, skipped int, err error) {
 	wrong := 0
+	some := make([]span, 0, min(most, partSize))
+	next := func() error {
+		err := part(without(merge(some), notPublic))
+		some = some[:0]
+		return err
+	}
 	lines := bufio.NewScanner(r)
 	for lines.Scan() {
 		text, _, _ := strings.Cut(strings.TrimPrefix(lines.Text(), "\ufeff"), "#")
@@ -122,16 +138,20 @@ func parseList(r io.Reader, most int) (all []span, entries, skipped int, err err
 			continue
 		}
 		if entries++; entries > most {
-			return nil, 0, 0, errTooMany
+			return 0, 0, errTooMany
 		}
-		all = append(all, s)
+		if some = append(some, s); len(some) == partSize {
+			if err := next(); err != nil {
+				return 0, 0, err
+			}
+		}
 	}
 	if err := lines.Err(); err != nil && !errors.Is(err, bufio.ErrTooLong) {
-		return nil, 0, 0, err
+		return 0, 0, err
 	} else if err != nil || entries == 0 || wrong > entries {
-		return nil, 0, 0, refusal("That link doesn't lead to a list of IP addresses. If it's a page about a list, use the link to the list itself, such as the one behind \"Raw\" on GitHub")
+		return 0, 0, errNoList
 	}
-	return without(merge(all), notPublic), entries, skipped + wrong, nil
+	return entries, skipped + wrong, next()
 }
 
 // parseSpan also takes two addresses with a dash. A single IPv6 address counts as its /64, as
@@ -161,34 +181,132 @@ func tooBig(s span) bool {
 	return !block.Contains(s.to)
 }
 
-func writeSpans(w io.Writer, all []span) error {
-	out := bufio.NewWriter(w)
-	for _, s := range all {
-		if _, err := fmt.Fprintln(out, s); err != nil {
-			return err
+// stream returns one span after the other, sorted and without overlaps, as merge does. At the end
+// it returns io.EOF.
+type stream func() (span, error)
+
+func streamOf(all []span) stream {
+	return func() (span, error) {
+		if len(all) == 0 {
+			return span{}, io.EOF
 		}
+		s := all[0]
+		all = all[1:]
+		return s, nil
 	}
-	return out.Flush()
 }
 
 // readSpans reads what writeSpans wrote.
-func readSpans(r io.Reader) ([]span, error) {
-	var all []span
+func readSpans(r io.Reader) stream {
 	lines := bufio.NewScanner(r)
-	for lines.Scan() {
-		first, last, ok := strings.Cut(lines.Text(), "-")
-		if !ok {
-			last = first
+	return func() (span, error) {
+		if !lines.Scan() {
+			return span{}, cmp.Or(lines.Err(), io.EOF)
 		}
+		first, last, ok := strings.Cut(lines.Text(), "-")
 		from, err := netip.ParseAddr(first)
-		if err != nil {
-			return nil, err
+		if err != nil || !ok {
+			return span{from, from}, err
 		}
 		to, err := netip.ParseAddr(last)
-		if err != nil {
-			return nil, err
-		}
-		all = append(all, span{from, to})
+		return span{from, to}, err
 	}
-	return merge(all), lines.Err()
+}
+
+// together is merge for streams.
+func together(all ...stream) stream {
+	type head struct {
+		span
+		next stream
+	}
+	var heads []head // the next one of each stream that isn't at its end
+	started := false
+	// The first of all heads. Its place gets the next one from the same stream.
+	first := func() (span, error) {
+		i := 0
+		for j := range heads {
+			if heads[j].from.Compare(heads[i].from) < 0 {
+				i = j
+			}
+		}
+		s := heads[i].span
+		var err error
+		if heads[i].span, err = heads[i].next(); err == io.EOF {
+			heads = slices.Delete(heads, i, i+1)
+		} else if err != nil {
+			return span{}, err
+		}
+		return s, nil
+	}
+	return func() (span, error) {
+		if !started {
+			started = true
+			for _, next := range all {
+				s, err := next()
+				if err == io.EOF {
+					continue
+				} else if err != nil {
+					return span{}, err
+				}
+				heads = append(heads, head{s, next})
+			}
+		}
+		if len(heads) == 0 {
+			return span{}, io.EOF
+		}
+		s, err := first()
+		for err == nil && slices.ContainsFunc(heads, func(h head) bool { return s.joins(h.span) }) {
+			var more span
+			if more, err = first(); more.to.Compare(s.to) > 0 {
+				s.to = more.to
+			}
+		}
+		return s, err
+	}
+}
+
+// except is without for streams.
+func (next stream) except(holes []span) stream {
+	var left []span // of the last one
+	return func() (span, error) {
+		for len(left) == 0 {
+			s, err := next()
+			if err != nil {
+				return span{}, err
+			}
+			for len(holes) > 0 && holes[0].to.Compare(s.from) < 0 {
+				holes = holes[1:]
+			}
+			if len(holes) == 0 || holes[0].from.Compare(s.to) > 0 {
+				return s, nil
+			}
+			left = without([]span{s}, holes)
+		}
+		s := left[0]
+		left = left[1:]
+		return s, nil
+	}
+}
+
+// each calls do for every span until it returns false.
+func (next stream) each(do func(span) bool) error {
+	for {
+		s, err := next()
+		if err == io.EOF {
+			return nil
+		} else if err != nil || !do(s) {
+			return err
+		}
+	}
+}
+
+func writeSpans(w io.Writer, all stream) error {
+	out := bufio.NewWriter(w)
+	if err := all.each(func(s span) bool {
+		_, _ = out.WriteString(s.String()) // Flush returns the error
+		return out.WriteByte('\n') == nil
+	}); err != nil {
+		return err
+	}
+	return out.Flush()
 }

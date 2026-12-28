@@ -98,7 +98,7 @@ If you allowed changes, you can do these on the page:
 - Set how many wrong passwords lead to a ban, and how long it lasts. Whoever comes back can be
   banned for longer each time.
 - Turn blocking on and off, and sharing with CrowdSec.
-- Block everyone on a blocklist, by its link. It's downloaded again every day.
+- Block everyone on a blocklist, from a link or from your own file. Links are downloaded again every day.
 - Check whether an address is blocked, and why.
 - See which ports are open on the machine that runs Silo, and what uses them.
 
