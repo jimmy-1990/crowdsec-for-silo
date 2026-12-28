@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"os/exec"
 	"slices"
 	"strconv"
@@ -260,6 +261,11 @@ func (c *crowdsec) bouncers(ctx context.Context) ([]bouncer, error) {
 		own[name] = own[name] || name == b.Name
 		if old, ok := latest[name]; ok && (b.LastPull == nil || old.LastPull != nil && old.LastPull.After(*b.LastPull)) {
 			continue
+		}
+		// setup.sh put the address into the name. A proxy that comes through the relay has another
+		// one here.
+		if a, err := netip.ParseAddr(strings.TrimPrefix(name, proxyPrefix)); err == nil && b.LastPull != nil && strings.HasPrefix(name, proxyPrefix) {
+			b.Address = a.String()
 		}
 		connected := b.LastPull != nil && time.Since(*b.LastPull) < connectedFor
 		if name == ourBouncer && c.blocking() != "on" {

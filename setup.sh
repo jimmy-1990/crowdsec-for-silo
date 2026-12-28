@@ -275,20 +275,36 @@ remove_plugin() {
   set_setting PLUGIN_CHANGES ""
 }
 
-# This machine's address that the proxy can reach, in $own.
+# This machine's address that the proxy can reach, in $own. Docker opens CrowdSec's port on one address.
+# If that's already another network's, the relay does it, and also for a VPN, because Docker can't
+# start CrowdSec while an address is missing.
 find_own_address() {
-  own=
-  [ "$need_env" = yes ] || own=$(setting LAPI_ADDRESS)
-  case "$own" in
-    ''|127.*|localhost) ;;
+  first=
+  [ "$need_env" = yes ] || first=$(setting LAPI_ADDRESS)
+  old=no
+  case "$first" in
+    ''|127.*|localhost) first= ;;
     # v0.1.0 set this for the Silo plugin. Other machines can't reach it.
-    "$(docker_address)") moved=yes ;;
-    *) return 0 ;;
+    "$(docker_address)") first= old=yes ;;
+    # This machine may have got another address since. Docker can't start CrowdSec with the old one.
+    *) if have=$(ip -4 -o addr 2>/dev/null) && ! echo "$have" | grep -qF " $first/"; then gone=$first first=; fi ;;
   esac
-  own=$(ip -4 route get "$proxy" 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n 1)
+  route=$(ip -4 route get "$proxy" 2>/dev/null | head -n 1) || true
+  own=$(echo "$route" | sed -n 's/.* src \([0-9.]*\).*/\1/p')
+  device=$(echo "$route" | sed -n 's/.* dev \([^ ]*\).*/\1/p')
   [ "$own" != "$proxy" ] || die "$proxy is this machine itself. To block here: ./setup.sh --block"
-  private_ipv4 "$own" || die "Couldn't find out which private address this machine has for $proxy. If you know it, set
+  if ! private_ipv4 "$own"; then
+    own=$first # someone may know better
+    [ -n "$own" ] || die "Couldn't find out which private address this machine has for $proxy. If you know it, set
 LAPI_ADDRESS in .env to it, then run this again."
+  elif [ -n "$first" ]; then
+    # It may be another one on the same network, which someone chose.
+    if ip -4 -o addr show dev "$device" 2>/dev/null | grep -qF " $first/"; then own=$first; else relay=yes; fi
+  elif [ "$device" != "$(ip -4 route show default 2>/dev/null | sed -n 's/.* dev \([^ ]*\).*/\1/p' | head -n 1)" ]; then
+    relay=yes
+  else
+    moved=$old
+  fi
 }
 
 bouncer_runs() {
@@ -419,7 +435,8 @@ E
       return 0
     fi
     cat <<E
-The proxy hasn't asked for the bans yet. It has to be able to reach $own on port ${port:-8081}.
+The proxy hasn't asked for the bans yet. It has to be able to reach $own on the ports
+${port:-8081} and ${lists_port:-8083}. A firewall on this machine, or the access rules of a VPN, may have to allow that.
 On the proxy, this shows what's wrong: docker logs crowdsec-for-silo-proxy
 E
   done
@@ -549,7 +566,7 @@ blocking containers. If you changed HELPER_ADDRESS in .env yourself, check that 
   code="$url#$(setting PLUGIN_KEY)"
 }
 
-container= allow= ask=yes block=no plugin=no no_plugin=no changes= proxy= own= moved=no sharing= line= code= new_code=no
+container= allow= ask=yes block=no plugin=no no_plugin=no changes= proxy= own= moved=no relay=no gone= sharing= line= code= new_code=no
 [ -t 0 ] || ask=no
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -626,8 +643,17 @@ fi
 
 [ "$plugin" = yes ] && prepare_plugin
 if [ -n "$proxy" ]; then
-  [ "$(setting LAPI_ADDRESS)" = "$own" ] || set_setting LAPI_ADDRESS "$own"
+  if [ "$relay" = yes ]; then
+    more=$(setting PROXY_ADDRESSES)
+    case ",$more," in *",$own,"*) ;; *) set_setting PROXY_ADDRESSES "${more:+$more,}$own" ;; esac
+    add_profile relay
+    [ -z "$gone" ] || set_setting LAPI_ADDRESS 127.0.0.1
+  elif [ "$(setting LAPI_ADDRESS)" != "$own" ]; then
+    set_setting LAPI_ADDRESS "$own"
+  fi
   add_profile proxy
+  [ -z "$gone" ] || echo "This machine doesn't have the address $gone any more. If you have other proxies that used it, run
+this for each of them too."
 fi
 start_crowdsec
 [ -z "$proxy" ] || connect_proxy

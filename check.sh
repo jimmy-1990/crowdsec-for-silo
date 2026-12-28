@@ -228,6 +228,8 @@ check_proxies() {
       fail "Bouncer '$name' $when, so nothing is blocked there. On that machine, look at: docker logs crowdsec-for-silo-proxy. If you don't use it any more: docker compose exec crowdsec cscli bouncers delete '$name'"
       continue
     fi
+    # setup.sh put the address into the name. A proxy that comes through the relay has another one here.
+    case "${name#proxy-}" in "$name"|''|*[!0-9.]*) ;; *) address=${name#proxy-} ;; esac
     ok "Bouncer '$name' at $address is getting bans from CrowdSec"
     proxy_ok=yes
     never_banned "$address" ||
@@ -235,6 +237,20 @@ check_proxies() {
   done <<E
 $proxies
 E
+}
+
+# For proxies on more than one network, or on a VPN.
+check_relay() {
+  case ",$(sed -n 's/^COMPOSE_PROFILES=//p' .env | tail -n 1 | tr -d "\"'\r")," in *,relay,*) ;; *) return ;; esac
+  relay=$(docker compose ps -aq relay)
+  relay_state=
+  [ -z "$relay" ] || relay_state=$(state "$relay")
+  [ "$relay_state" = running ] ||
+    fail "The relay for your proxies is ${relay_state:-missing}, so some of them can't get bans. Start it: docker compose up -d"
+  for address in $(sed -n 's/^PROXY_ADDRESSES=//p' .env | tail -n 1 | tr -d "\"'\r" | tr , ' '); do
+    ip -4 -o addr 2>/dev/null | grep -qF " $address/" ||
+      warn "This machine doesn't have the address $address right now, so proxies can't reach it there. If that's from a VPN, check that it's connected. If you don't need it any more, remove it from PROXY_ADDRESSES in .env, then: docker compose up -d"
+  done
 }
 
 # Only if the Silo plugin was set up.
@@ -280,6 +296,7 @@ check_parsing
 check_addresses
 check_rules
 check_proxies
+check_relay
 check_blocking
 check_helper
 [ "$failed" = no ]

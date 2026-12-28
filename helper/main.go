@@ -170,8 +170,13 @@ func newHandler(key string, changes bool, getStatus func(context.Context) (*stat
 }
 
 func main() {
-	if len(os.Args) == 2 && os.Args[1] == "lists" {
-		serveLists()
+	if len(os.Args) == 2 {
+		switch os.Args[1] {
+		case "lists":
+			serveLists()
+		case "relay":
+			serveRelay()
+		}
 	}
 	key := os.Getenv("PLUGIN_KEY")
 	if key == "" {

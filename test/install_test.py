@@ -28,11 +28,15 @@ VISITORS = f"{NAME}-visitors"
 # Between the proxy and Silo. Private addresses like those of some VPNs, which CrowdSec
 # doesn't leave alone by itself.
 LINK = f"{NAME}-link"
-LINK_SILO, LINK_PROXY, LINK_NATIVE = "100.127.80.2", "100.127.80.4", "100.127.80.5"
+LINK_SILO, LINK_PROXY = "100.127.80.2", "100.127.80.4"
+# Another one, for the proxy without Docker.
+OTHER = f"{NAME}-other"
+OTHER_SILO, OTHER_NATIVE = "100.127.81.2", "100.127.81.5"
 NETWORKS = {
     NAME: ("198.18.78.0/24", "2001:db8:78::/64"),
     VISITORS: ("198.18.79.0/24", "2001:db8:79::/48"),
     LINK: ("100.127.80.0/24", "2001:db8:80::/64"),
+    OTHER: ("100.127.81.0/24", "2001:db8:81::/64"),
 }
 # Where visitors connect: host, port
 PUBLISHED = (NAME, 8090)  # forward path through the firewall
@@ -103,6 +107,7 @@ class Install(unittest.TestCase):
         docker("start", ROUTER)
         cls.boot(NAME, LINK_SILO)
         cls.boot(PROXY, LINK_PROXY)
+        docker("network", "connect", "--ip", OTHER_SILO, OTHER, NAME)
 
         files = subprocess.run(["git", "ls-files", "-co", "--exclude-standard"], cwd=ROOT,
                                check=True, capture_output=True, text=True).stdout
@@ -517,6 +522,17 @@ except urllib.error.HTTPError as e:
         with self.subTest("unban"):
             self.unban("198.18.79.20")
             self.wait(lambda: self.reaches("198.18.79.20", PROXIED))
+        with self.subTest("a network that comes up late, such as a VPN"):
+            self.assertEqual(self.host("grep ^LAPI_ADDRESS= .env").strip(), "LAPI_ADDRESS=127.0.0.1")
+            device = self.host(f"ip -4 -o addr | grep -F ' {LINK_SILO}/' | awk '{{ print $2 }}'").strip()
+            self.host(f"docker compose stop && ip addr del {LINK_SILO}/24 dev {device} && docker compose start")
+            self.wait(lambda: "OK    CrowdSec is running" in self.check())
+            self.assertIn(f"WARN  This machine doesn't have the address {LINK_SILO}", self.check())
+            self.host(f"ip addr add {LINK_SILO}/24 dev {device}")
+            self.wait(lambda: self.reaches("198.18.79.23", PROXIED))
+            self.guess("198.18.79.23", PROXIED)
+            self.wait(lambda: not self.reaches("198.18.79.23", PROXIED))
+            self.assertNotIn("doesn't have the address", self.check())
         with self.subTest("the Silo machine can block too"):
             self.host("docker compose --profile enforce up -d --build")
             self.addCleanup(self.host, "docker compose --profile enforce rm -sf bouncer")
@@ -554,12 +570,12 @@ except urllib.error.HTTPError as e:
         ipv4, ipv6 = ADDRESSES[NATIVE]
         docker("create", "--privileged", "--cgroupns", "private", "--tmpfs", "/run", "--name", NATIVE,
                "--network", NAME, "--ip", ipv4, "--ip6", ipv6, image)
-        docker("network", "connect", "--ip", LINK_NATIVE, LINK, NATIVE)
+        docker("network", "connect", "--ip", OTHER_NATIVE, OTHER, NATIVE)
         docker("start", NATIVE)
         native = lambda command, **options: self.host(command, NATIVE, **options)
         self.wait(lambda: "active" == native("systemctl is-active nginx || true").strip())
         native("ip route add 198.18.79.0/24 via 198.18.78.3 && ip -6 route add 2001:db8:79::/48 via 2001:db8:78::3")
-        site = re.search(r"(?s)      server .*", NGINX).group().replace("$$", "$")
+        site = re.search(r"(?s)      server .*", NGINX).group().replace("$$", "$").replace(LINK_SILO, OTHER_SILO)
         native("cat > /etc/nginx/sites-enabled/default && systemctl reload nginx", input=site)
         self.wait(lambda: self.reaches("198.18.79.41", WITHOUT_DOCKER))
 
@@ -572,8 +588,13 @@ except urllib.error.HTTPError as e:
             native(f"cat > /opt/silo-blocklists/{file.split('/')[-1]}", input=(ROOT / file).read_text())
         native(re.search(r"sudo (chmod \+x .*)", guide).group(1).replace("+x ", "+x /opt/silo-blocklists/").replace(
             ".sh ", ".sh /opt/silo-blocklists/"))
-        output = self.host(f"./setup.sh --no-input --proxy {LINK_NATIVE}; true")
-        self.addCleanup(self.host, f"docker compose exec -T crowdsec cscli bouncers delete proxy-{LINK_NATIVE}")
+        # The first proxy's address stays when there's one on another network.
+        self.host("docker compose --profile relay rm -sf relay")
+        self.host(f"sed -i 's/^LAPI_ADDRESS=.*/LAPI_ADDRESS={LINK_SILO}/' .env")
+        output = self.host(f"./setup.sh --no-input --proxy {OTHER_NATIVE}; true")
+        self.assertEqual(self.host("grep ^LAPI_ADDRESS= .env").strip(), f"LAPI_ADDRESS={LINK_SILO}")
+        self.assertIn(f"-e LAPI_ADDRESS={OTHER_SILO} ", output)
+        self.addCleanup(self.host, f"docker compose exec -T crowdsec cscli bouncers delete proxy-{OTHER_NATIVE}")
         values = re.findall(r"-e (\w+=\S+)", output)
         self.assertEqual([v.split("=")[0] for v in values], re.findall(r"(?m)^   (\w+)=", guide))
         native("umask 077; cat > /etc/silo-blocklists.env", input="\n".join(values) + "\n")
@@ -583,11 +604,19 @@ except urllib.error.HTTPError as e:
         for command in re.findall(r"sudo (systemctl enable .*)", guide):
             native(command)
 
-        self.wait(lambda: f"OK    Bouncer 'proxy-{LINK_NATIVE}' at {LINK_NATIVE}" in self.check())
+        self.wait(lambda: f"OK    Bouncer 'proxy-{OTHER_NATIVE}' at {OTHER_NATIVE}" in self.check())
         self.assertBlocksGuessing([
             ("198.18.79.40", "198.18.79.40", "198.18.79.41"),
             ("2001:db8:79:40::a", "2001:db8:79:40:ffff::b", "2001:db8:79:41::a"),
         ], WITHOUT_DOCKER)
+        with self.subTest("the first network still works"):
+            for port in (8081, 8083):
+                answer = self.host(f"wget -S -T 5 -O /dev/null http://{LINK_SILO}:{port}/ 2>&1 | grep HTTP/ || true", PROXY)
+                self.assertIn(" 404 ", answer)
+        with self.subTest("nothing else is open"):
+            for port in (8081, 8083):
+                self.assertFalse(self.reaches("198.18.79.41", (NAME, port)))
+                self.assertEqual(self.host(f"wget -S -T 5 -O /dev/null http://198.18.78.2:{port}/ 2>&1 | grep HTTP/ || true", PROXY), "")
         with self.subTest("the key can't be seen"):
             key = values[-1].split("=")[1]
             self.assertNotIn(key, native("cat /proc/[0-9]*/cmdline | tr '\\0' ' '"))
@@ -597,7 +626,7 @@ except urllib.error.HTTPError as e:
             self.wait(lambda: self.reaches("198.18.79.40", WITHOUT_DOCKER))
         with self.subTest("choosing whether it blocks the lists"):
             output = self.host("./setup.sh --no-input --changes yes; true")
-            name = f"proxy-{LINK_NATIVE}"
+            name = f"proxy-{OTHER_NATIVE}"
             lists = lambda: {b["name"]: b["lists"] for b in self.plugin_status(output)["bouncers"]}[name]
             self.assertEqual(self.plugin_refusal(output, path="upload", name="own.txt", text="198.18.79.42\n"), "")
             self.wait(lambda: lists() == "new", 240)
