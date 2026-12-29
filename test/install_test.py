@@ -245,6 +245,10 @@ class Install(unittest.TestCase):
         return json.loads(self.host(f"docker exec silo-stack-silo-1 wget -q -O - --header"
                                     f" 'Authorization: Bearer {key}' '{url}/v1/status'"))
 
+    def turned(self, output):
+        """Whom the firewalls blocked, by what and where, as the plugin's page shows it."""
+        return {(t["address"], t["by"], t.get("where", "")) for t in self.plugin_status(output)["turned"] if t["packets"] > 0}
+
     def plugin_change(self, output, **change):
         """Asks the helper for a change, as the plugin does. Returns whether it was made."""
         return self.plugin_refusal(output, **change) == ""
@@ -392,7 +396,11 @@ except urllib.error.HTTPError as e:
                 self.assertTrue(self.reaches("198.18.79.38", target))
                 self.assertTrue(self.reaches("198.18.79.33", target))
                 self.assertTrue(self.reaches("198.18.79.40", target))
+            blocked = {("198.18.79.39", "list", ""), ("2001:db8:79:8::/64", "list", "")}
+            self.wait(lambda: blocked <= self.turned(output), 180)
+            self.assertFalse({"198.18.79.33", "198.18.79.38", "198.18.79.40"} & {t[0] for t in self.turned(output)})
             self.assertIn("OK    Blocking is on", self.host("./update.sh --no-pull"))
+            self.assertLessEqual(blocked, self.turned(output))
             self.wait(lambda: not self.reaches("198.18.79.39"))
             self.assertTrue(self.plugin_change(output, action="unblock"))
             self.wait(lambda: self.reaches("198.18.79.39"))
@@ -414,6 +422,7 @@ except urllib.error.HTTPError as e:
             self.assertTrue(self.reaches("198.18.79.34"))
             bans = {b["address"]: b["seconds"] for b in self.plugin_status(output)["bans"]}
             self.assertGreater(bans["198.18.79.35"], 80000)
+            self.wait(lambda: ("198.18.79.35", "ban", "") in self.turned(output), 180)
         with self.subTest("longer bans for whoever comes back"):
             limits = {"action": "limits", "attempts": 4}
             self.assertTrue(self.plugin_change(output, **limits, seconds=14400, longer=True))
@@ -456,10 +465,16 @@ except urllib.error.HTTPError as e:
         with self.subTest("removing the plugin"):
             self.host("./setup.sh --changes yes && ./setup.sh --no-plugin; true")
             self.assertNotIn("helper", self.check())
-            self.assertNotIn("list", self.host("docker compose exec -T crowdsec ls /settings"))
+            left = self.host("docker compose exec -T crowdsec ls /settings")
+            self.assertNotIn("list", left)
+            self.assertNotIn("blocked-", left)
             self.assertEqual(self.host("docker compose --profile plugin ps -aq helper"), "")
         with self.subTest("removing it, then all in one go on a new install"):
+            image = self.host("sed -n 's/^ *image: \\(.*-bouncer:.*\\)/\\1/p' docker-compose.yml").strip()
+            tables = lambda: self.host(f"docker run --rm --network host --cap-add NET_ADMIN --entrypoint nft {image} list tables")
+            self.assertIn("ip ", tables())  # Docker's own
             self.host("docker compose --profile '*' down -v")
+            self.assertNotRegex(tables(), "crowdsec|silo")
             self.assertEqual(self.host("docker ps -aq --filter label=com.docker.compose.project=crowdsec-for-silo"), "")
             self.host("rm .env crowdsec/parsers/silo-allowlist.yaml")
             output = self.host("./setup.sh --no-input --no-sharing --changes yes")
@@ -549,6 +564,10 @@ except urllib.error.HTTPError as e:
             self.assertFalse(self.reaches("198.18.79.21", PROXIED))
             self.assertFalse(self.reaches("2001:db8:79:21::a", PROXIED))
             self.assertTrue(self.reaches("198.18.79.22", PROXIED))
+            name = f"proxy-{LINK_PROXY}"
+            blocked = {("198.18.79.21", "list", name), ("2001:db8:79:21::/64", "list", name), ("198.18.79.23", "ban", name)}
+            self.wait(lambda: blocked <= self.turned(output), 180)
+            self.assertTrue([b["tells"] for b in self.plugin_status(output)["bouncers"] if b["name"] == name][0])
             self.assertTrue(self.plugin_change(output, action="allow", address="198.18.79.21"))
             self.wait(lambda: self.reaches("198.18.79.21", PROXIED), 240)
             self.assertFalse(self.reaches("2001:db8:79:21::a", PROXIED))
@@ -631,6 +650,8 @@ except urllib.error.HTTPError as e:
             self.assertEqual(self.plugin_refusal(output, path="upload", name="own.txt", text="198.18.79.42\n"), "")
             self.wait(lambda: lists() == "new", 240)
             self.assertFalse(self.reaches("198.18.79.42", WITHOUT_DOCKER))
+            blocked = {("198.18.79.42", "list", name), ("198.18.79.40", "ban", name), ("2001:db8:79:40::/64", "ban", name)}
+            self.wait(lambda: blocked <= self.turned(output), 180)
             self.assertTrue(self.plugin_change(output, action="unlistproxy", name=name))
             self.wait(lambda: lists() == "off", 240)
             self.assertTrue(self.reaches("198.18.79.42", WITHOUT_DOCKER))

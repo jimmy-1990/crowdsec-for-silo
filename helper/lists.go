@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -20,9 +21,9 @@ import (
 	"time"
 )
 
-// "helper lists" gives the finished blocklist to reverse proxies on other machines. It runs in a
-// container of its own, because other machines can reach it: it has no access to CrowdSec, and
-// it only shares a folder with the helper.
+// "helper lists" gives the finished blocklist to reverse proxies on other machines, and takes from
+// them whom they turned away, see blocked.go. It runs in a container of its own, because other
+// machines can reach it: it has no access to CrowdSec, and it only shares a folder with the helper.
 const (
 	proxiesFile = "proxies"       // the names of the proxies that may have it, from the helper
 	askedFile   = "proxies-asked" // what each of them blocks, for the helper
@@ -74,20 +75,20 @@ func newListsHandler(folder, key string) http.Handler {
 			log.Print(err)
 		}
 	}
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /blocklist", func(w http.ResponseWriter, r *http.Request) {
+	kept, err := readTurned(folder)
+	if err != nil {
+		log.Printf("%s: %v", keptProxies, err)
+	}
+	// proxy returns the name of the one that asks, or answers the request.
+	proxy := func(w http.ResponseWriter, r *http.Request) string {
 		names, err := os.ReadFile(filepath.Join(folder, proxiesFile))
-		if errors.Is(err, os.ErrNotExist) { // the plugin isn't used, or it has never had a list
+		if errors.Is(err, os.ErrNotExist) { // the plugin isn't used
 			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		failed := func(err error) {
+			return ""
+		} else if err != nil {
 			log.Print(err)
-			http.Error(w, "the list can't be read", http.StatusInternalServerError)
-		}
-		if err != nil {
-			failed(err)
-			return
+			http.Error(w, "the proxies can't be read", http.StatusInternalServerError)
+			return ""
 		}
 		token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		who := ""
@@ -98,7 +99,40 @@ func newListsHandler(folder, key string) http.Handler {
 		}
 		if who == "" {
 			http.Error(w, "wrong key", http.StatusUnauthorized)
+		}
+		return who
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /blocked", func(w http.ResponseWriter, r *http.Request) {
+		who := proxy(w, r)
+		if who == "" {
 			return
+		}
+		text, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 256<<10)) // 1000 lines need less than half
+		if err != nil {
+			http.Error(w, "that's too much", http.StatusRequestEntityTooLarge)
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		now := time.Now().UTC()
+		kept[who] = turnedAt{now, addTurned(kept[who].All, string(text), now)}
+		maps.DeleteFunc(kept, func(_ string, p turnedAt) bool { return now.Sub(p.At) > turnedFor })
+		if err := writeJSON(filepath.Join(folder, keptProxies), kept); err != nil {
+			log.Print(err)
+			http.Error(w, "it can't be kept", http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("GET /blocklist", func(w http.ResponseWriter, r *http.Request) {
+		who := proxy(w, r)
+		if who == "" {
+			return
+		}
+		failed := func(err error) {
+			log.Print(err)
+			http.Error(w, "the list can't be read", http.StatusInternalServerError)
 		}
 		note(who, r.Header.Get("Blocked"))
 		off, err := os.ReadFile(filepath.Join(folder, offFile))
@@ -193,11 +227,9 @@ func (c *crowdsec) turnLists(name string, on bool) error {
 }
 
 // shareProxies tells the container above which proxies may have the lists. A key that was
-// removed from CrowdSec doesn't work there either.
+// removed from CrowdSec doesn't work there either. They also need this without any lists, to say
+// whom they turned away.
 func (c *crowdsec) shareProxies(ctx context.Context) error {
-	if len(c.blocklists.list()) == 0 {
-		return nil
-	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	all, err := c.bouncers(ctx)

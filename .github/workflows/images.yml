@@ -21,7 +21,7 @@ jobs:
       packages: write
     with:
       image: bouncer
-      try: crowdsec-firewall-bouncer -V && nft -f /etc/ipv6.nft
+      try: crowdsec-firewall-bouncer -V && nft -f /etc/bans.nft
   helper:
     uses: ./.github/workflows/image.yml
     permissions:

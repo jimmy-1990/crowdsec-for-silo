@@ -2,7 +2,8 @@
 # Starts the bouncer. Next to Silo, it follows a switch on the Silo plugin's page: the
 # helper writes "on" or "off" to /settings/blocking. Without that file, it's on.
 # While it's on, this also blocks the blocklists from that page, see blocklist.sh.
-# On or off, it lists this machine's open ports for that page, see ports.sh.
+# On or off, it lists this machine's open ports for that page, see ports.sh, and whom the firewall
+# turned away, see blocked.sh.
 # On a proxy, it's always on, and lists.sh gets the blocklists.
 set -eu
 switch=/settings/blocking
@@ -13,22 +14,23 @@ loaded=unknown # there can be one left over from a crash
 loading= # the process that does it. Millions of addresses take a minute.
 retry= # when to try again after a problem
 ports=/settings/ports
-listed=0 # when the ports were listed
+blocked=/settings/blocked
+listed=0 # when these two were listed
 pid=
 
 start() {
-  nft -f /etc/ipv6.nft
+  nft -f /etc/bans.nft
   /usr/local/bin/crowdsec-firewall-bouncer -c /etc/bouncer.yaml &
   pid=$!
 }
 
-# The bouncer removes its own table when it stops. This also covers one that crashed.
 stop() {
   if [ -n "$pid" ]; then
     kill "$pid" 2>/dev/null || true
     wait "$pid" || true
     pid=
   fi
+  # The bouncer only fills these and doesn't remove them.
   for table in "ip crowdsec-silo" "ip6 crowdsec6-silo"; do
     # shellcheck disable=SC2086 # two arguments
     nft delete table $table 2>/dev/null || true
@@ -74,15 +76,16 @@ update_lists() {
   fi
 }
 
-list_ports() {
+list_all() {
   [ $(($(date +%s) - listed)) -ge 60 ] || return 0
   listed=$(date +%s)
   /ports.sh || echo "The open ports couldn't be listed" >&2
+  { /blocked.sh > "$blocked.new" && mv "$blocked.new" "$blocked"; } || echo "Who was blocked couldn't be listed" >&2
 }
 
 if [ ! -d /settings ]; then # on a proxy
   if [ -z "${LISTS_PORT-}" ]; then # started with a command from before v0.8.0
-    nft -f /etc/ipv6.nft
+    nft -f /etc/bans.nft
     exec /usr/local/bin/crowdsec-firewall-bouncer -c /etc/bouncer.yaml
   fi
   trap 'stop_loading; stop; exit 0' TERM INT
@@ -96,8 +99,8 @@ if [ ! -d /settings ]; then # on a proxy
   exit 1 # Docker starts it again
 fi
 
-trap 'rm -f "$state" "$applied" "$ports"; stop_loading; stop; /blocklist.sh unload; exit 0' TERM INT
-rm -f "$state" "$applied" "$ports" # left over from a crash
+trap 'rm -f "$state" "$applied" "$ports" "$blocked"; stop_loading; stop; /blocklist.sh unload; exit 0' TERM INT
+rm -f "$state" "$applied" "$ports" "$blocked" # left over from a crash
 now=
 while :; do
   want=on
@@ -112,7 +115,7 @@ while :; do
     exit 1 # Docker starts it again
   fi
   update_lists
-  list_ports
+  list_all
   sleep 2 &
   wait $! || true
 done

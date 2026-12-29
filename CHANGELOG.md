@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Recently blocked**: the plugin's page now shows who was blocked in the last 7 days, when they last tried, and
+  whether a ban or a blocklist did it. If you know someone there, a button lets them in for good.
+- **Reverse proxies** can tell the page whom they blocked, too. Each one needs an update for that: see
+  [docs/proxy.md](docs/proxy.md#update-it). Without it, everything else keeps working.
+
 ## v0.9.0
 
 - **Reverse proxies on different networks**, such as one at home and one on Tailscale, can now both be

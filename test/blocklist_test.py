@@ -64,6 +64,13 @@ class Bouncer:
         return docker("exec", self.id, "sh", "-c", "nft list tables | grep silo-blocklists | while read -r line; do"
                       " nft -t list $line; nft list $line | grep -m 5 -A 3 elements; done 2>/dev/null; true")
 
+    def visit(self, address, banned=False):
+        """Someone tries to get in from this address, which is one of the machine's own."""
+        if banned:  # as CrowdSec's bouncer does it
+            docker("exec", self.id, "nft", "add", "element", "ip", "crowdsec-silo", "crowdsec-silo-bans", f"{{ {address} }}")
+        return subprocess.run(["docker", "exec", self.id, "ping", "-c", "1", "-W", "1", "-I", address, "127.0.0.1"],
+                              stdout=subprocess.DEVNULL).returncode == 0
+
     def expect(self, name, true, within=15):
         end = time.time() + within
         while not (passed := true()) and time.time() < end:
@@ -108,6 +115,11 @@ class Proxy(Bouncer):
         text = self.read("proxies-asked")
         return text and json.loads(text)["proxy-192.168.1.20"]["blocked"]
 
+    def turned(self):
+        """Whom it said it turned away."""
+        kept = json.loads(self.read("blocked-proxies") or "{}").get("proxy-192.168.1.20", {}).get("all") or []
+        return {(t["by"], t["address"]) for t in kept if t["packets"] > 0}
+
     def tables(self):
         return docker("exec", self.net, "nft", "list", "tables")
 
@@ -131,8 +143,18 @@ def check_proxy(b):
              and "203.0.113.9" not in b.blocked())
     b.expect("it isn't loaded again each time", lambda: b.logs().count("Loaded") == 2)
 
+    b.publish("local", ["127.0.0.6"])
+    b.expect("a list with someone who visits", lambda: b.says() == b.version("local"))
+    b.expect("only who's banned or listed is kept out", lambda: (b.visit("127.0.0.7"), b.visit("127.0.0.5", True),
+             b.visit("127.0.0.6")) == (True, False, False))
+    b.expect("it tells Silo's machine who that was", lambda: b.turned() == {("ban", "127.0.0.5"), ("list", "127.0.0.6")})
+    b.publish("two", ["203.0.113.20"])
+    b.expect("the next version", lambda: b.says() == b.version("two"))
+    b.expect("they're kept", lambda: len(b.turned()) == 2)
+    loads = b.logs().count("Loaded")
+
     docker("exec", b.net, "nft", "flush", "ruleset")
-    b.expect("something else emptied the firewall", lambda: b.logs().count("Loaded") == 3 and "203.0.113.20" in b.blocked())
+    b.expect("something else emptied the firewall", lambda: b.logs().count("Loaded") == loads + 1 and "203.0.113.20" in b.blocked())
     b.memory.write_text(SPACE.format(90_000))
     b.publish("three", ["203.0.113.30"])
     b.expect("not enough memory", lambda: "enough free memory" in b.logs())
@@ -193,6 +215,15 @@ def check(b):
     b.expect("a new version is loaded", lambda: b.read("blocklist-applied") == "# two")
     b.expect("it replaced the old one", lambda: one_table() and "203.0.113.20" in b.blocked()
              and "203.0.113.9" not in b.blocked())
+
+    b.publish("local", ["127.0.0.6"])
+    b.expect("a list with someone who visits", lambda: b.read("blocklist-applied") == "# local")
+    b.expect("only who's banned or listed is kept out", lambda: (b.visit("127.0.0.7"), b.visit("127.0.0.5", True),
+             b.visit("127.0.0.6")) == (True, False, False))
+    b.expect("it writes down who that was", lambda: {tuple(line.split()[:2]) for line in (b.read("blocked") or "").splitlines()}
+             == {("ban", "127.0.0.5"), ("list", "127.0.0.6")}, 75)
+    b.publish("two", ["203.0.113.20"])
+    b.expect("the next version", lambda: b.read("blocklist-applied") == "# two")
 
     b.memory.write_text(SPACE.format(90_000))
     b.publish("three", ["203.0.113.30"])

@@ -29,7 +29,7 @@ On every push to `main` and every pull request:
 - **Blocking at a reverse proxy on another machine**, the same way, with nginx. Also with a blocklist, and
   on Debian 12 without Docker, on two networks at the same time, and with a network that comes up late.
 - **Loading blocklists into the firewall**, next to Silo and at a proxy: big ones, too little memory, and a
-  proxy that can't reach Silo's machine.
+  proxy that can't reach Silo's machine. Also that it notes who was blocked.
 - **The plugin and its helper**, with a real CrowdSec.
 - Detection and the whole install also on arm64, but not the plugin.
 

@@ -34,7 +34,7 @@ add_sets() { # 4 or 6, and the format of a line
       printf '}\n}\n}\n'
     } | nft -f -
     case "$1" in 4) match="ip saddr" ;; *) match="ip6 saddr" ;; esac
-    echo "$match @s$sets counter drop" >> "$temp/rules"
+    echo "$match @s$sets goto blocked" >> "$temp/rules"
   done
 }
 
@@ -62,8 +62,13 @@ load() {
   add_sets 6 '^[0-9a-f:]*:[0-9a-f:]*(-[0-9a-f:]+)?$'
   # Nothing is blocked until here, and the old list goes at the same moment. Only new
   # connections are blocked, so this machine can still get answers from any address.
+  # "seen" is the same as in bans.nft.
   {
     echo "table inet $new {"
+    for version in 4 6; do
+      printf 'set seen%s {\ntype ipv%s_addr\nsize 10000\nflags dynamic,timeout\ntimeout 1d\n}\n' "$version" "$version"
+    done
+    printf 'chain blocked {\nupdate @seen4 { ip saddr counter }\nupdate @seen6 { ip6 saddr & ffff:ffff:ffff:ffff:: counter }\ncounter drop\n}\n'
     for hook in input forward; do
       printf 'chain %s {\ntype filter hook %s priority -10; policy accept;\nct state established,related return\n' "$hook" "$hook"
       cat "$temp/rules"

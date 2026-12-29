@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"slices"
 	"strings"
 	"time"
@@ -67,7 +68,25 @@ type overview struct {
 	KnowsPorts bool   // needs the bouncer on this machine
 	Open       []port // to other machines
 	Inside     []port // only to this machine or its containers
+
+	CanTurned  bool        // missing if the helper is from v0.9.0 or older
+	Turned     []turned    // whom the firewalls turned away, the latest first
+	MoreTurned []turned    // the ones after that, which the page folds away
+	Silent     []listProxy // the connected proxies that don't say whom they turned away
 }
+
+// turned is someone who was banned or on a blocklist, and tried anyway.
+type turned struct {
+	Address string    `json:"address"` // for IPv6, the /64
+	By      string    `json:"by"`      // ban or list
+	Packets int       `json:"packets"`
+	Last    time.Time `json:"last"`
+	Where   string    `json:"where"` // the proxy's name, or empty for Silo's machine
+	Never   bool      `json:"-"`     // whether it's on the never-ban list by now
+}
+
+// firstTurned is how many of them the page shows right away.
+const firstTurned = 10
 
 // port is one that something on Silo's machine listens on. See helper/ports.go.
 type port struct {
@@ -169,6 +188,7 @@ type helperStatus struct {
 		CanRemove bool       `json:"can_remove"` // missing if the helper is from v0.7.0 or older
 		Lists     string     `json:"lists"`      // the same
 		CanSwitch bool       `json:"can_switch"` // missing if the helper is from v0.8.0 or older
+		Tells     bool       `json:"tells"`      // missing if the helper is from v0.9.0 or older
 	} `json:"bouncers"`
 	Alerts []struct {
 		At       time.Time `json:"at"`
@@ -191,6 +211,7 @@ type helperStatus struct {
 	Ports        []port      `json:"ports"`
 	Problems     []problem   `json:"problems"` // missing if the helper is from v0.7.0 or older
 	Checked      bool        `json:"checked"`
+	Turned       []turned    `json:"turned"` // missing if the helper is from v0.9.0 or older
 }
 
 // askHelper returns the HTTP status and the answer.
@@ -228,7 +249,15 @@ func (s settings) overview(ctx context.Context) (overview, error) {
 		Never: h.Never, NeverProblem: h.NeverProblem, CanChange: h.Changes, OldHelper: h.Never == nil,
 		Limits: h.Limits, Blocking: h.Blocking, Sharing: h.Sharing, CanFind: h.CanFind,
 		Blocklists: h.Lists, CanList: h.Lists != nil, CanUpload: h.CanUpload, ListsBlocked: h.ListsBlocked,
-		CanPorts: h.CanPorts, KnowsPorts: h.Ports != nil,
+		CanPorts: h.CanPorts, KnowsPorts: h.Ports != nil, CanTurned: h.Turned != nil,
+	}
+	for i, t := range h.Turned {
+		t.Never = covered(h.Never, t.Address)
+		if i < firstTurned {
+			o.Turned = append(o.Turned, t)
+		} else {
+			o.MoreTurned = append(o.MoreTurned, t)
+		}
 	}
 	for _, p := range h.Ports {
 		if p.Reach == "others" {
@@ -245,6 +274,9 @@ func (s settings) overview(ctx context.Context) (overview, error) {
 		p := listProxy{Name: b.Name, Lists: b.Lists, Switch: b.CanSwitch}
 		if address, ok := strings.CutPrefix(b.Name, "proxy-"); ok && safeAddress(address) {
 			p.Address = address
+		}
+		if !b.Tells {
+			o.Silent = append(o.Silent, p)
 		}
 		o.ListProxies = append(o.ListProxies, p)
 		o.ProxyLists = o.ProxyLists || b.Lists != "none" && b.Lists != "off"
@@ -323,6 +355,26 @@ func (h helperStatus) blocking() []check {
 		here.Text += " That can't stop visitors who come through a proxy on another machine or a tunnel."
 	}
 	return append([]check{here}, proxies...)
+}
+
+// covered says whether the never-ban list has this address or range, or a bigger one around it.
+func covered(never []allowed, address string) bool {
+	p, ok := parsePrefix(address)
+	return ok && slices.ContainsFunc(never, func(n allowed) bool {
+		around, ok := parsePrefix(n.Address)
+		return ok && around.Bits() <= p.Bits() && around.Contains(p.Addr())
+	})
+}
+
+func parsePrefix(text string) (netip.Prefix, bool) {
+	if p, err := netip.ParsePrefix(text); err == nil {
+		return p, true
+	}
+	a, err := netip.ParseAddr(text)
+	if err != nil {
+		return netip.Prefix{}, false
+	}
+	return netip.PrefixFrom(a, a.BitLen()), true
 }
 
 // sortBans puts the newest first, because bans from the same rule last equally long.
