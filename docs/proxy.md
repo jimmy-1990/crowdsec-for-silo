@@ -8,7 +8,8 @@ You don't need this if the proxy runs on the same machine as Silo. Then just say
 
 ## What you need
 
-- The proxy runs Linux and Docker.
+- The proxy runs Linux and Docker. It also works [without Docker](#without-docker-on-the-proxy), with a few
+  more steps.
 - Both machines are on the same private network, such as your home network, or a VPN such as
   Tailscale or WireGuard. What they tell each other isn't encrypted, so it must never go over the
   open internet.
@@ -41,7 +42,8 @@ proxy too.
 
 If people use a VPN to get to your sites, think about turning the lists off for that proxy. The page has a
 button for that, and bans still work there. Many people share a VPN's address, so those often end up on
-public lists.
+public lists. For the same reason, a ban on someone who guesses passwords through a VPN also keeps out
+others who use the same VPN address, until it ends.
 
 For more than one proxy, do this once for each. They can be on different networks, such as one at home
 and one that's connected over Tailscale. After a restart of either machine, everything starts again by
@@ -56,6 +58,8 @@ proxy to see why:
 docker logs crowdsec-for-silo-proxy
 ```
 
+Without Docker, that's `sudo journalctl -u silo-bans -u silo-blocklists`.
+
 Usually the proxy can't reach Silo's machine. It uses two ports there: 8081 for the bans and 8083 for the
 blocklists. Things to look at:
 
@@ -65,7 +69,9 @@ blocklists. Things to look at:
   command it prints on the proxy.
 
 If bans arrive but the page in Silo says that the proxy doesn't block your lists, probably only port 8081
-gets through. You can change both in `.env`, with `LAPI_PORT` and `LISTS_PORT`.
+gets through. That's fine if you don't want the lists there: turn them off for that proxy on the page.
+
+You can change both ports in `.env`, with `LAPI_PORT` and `LISTS_PORT`.
 
 If Silo's machine can't be reached, the proxy keeps the lists it has for 2 days.
 
@@ -97,13 +103,13 @@ passwords in quick succession are enough.
 
 `./update.sh` only updates Silo's machine. A proxy keeps working with the version it has. To update
 it too, run `./setup.sh --proxy` with its address again, and run the printed command on the proxy.
-It replaces the old one.
+It replaces the old one. [Without Docker](#without-docker-on-the-proxy), download the files again instead.
 
 A proxy that you set up with v0.7.0 or older needs this once to get the blocklists.
 
 ## Remove it
 
-On the proxy:
+On the proxy ([without Docker](#without-docker-on-the-proxy), it's another command):
 
 ```sh
 docker stop crowdsec-for-silo-proxy && docker rm crowdsec-for-silo-proxy
@@ -176,6 +182,8 @@ already has.
    sudo systemctl enable --now /opt/silo-blocklists/silo-bans.service
    sudo systemctl enable --now /opt/silo-blocklists/silo-blocklists.service
    ```
+
+   If you don't want the lists on this proxy, leave out the last line, and turn them off for it on the page.
 
 `sudo journalctl -u silo-bans -u silo-blocklists` shows whether it works. To update it, do step 2
 again, then `sudo systemctl daemon-reload` and `sudo systemctl restart silo-bans silo-blocklists`. To

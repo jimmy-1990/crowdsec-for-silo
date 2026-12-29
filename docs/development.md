@@ -8,7 +8,7 @@
 | `bouncer/` | The image of the bouncer, which does the blocking |
 | `helper/` | What the Silo plugin talks to |
 | `plugin/` | The Silo plugin |
-| `proxy/` | For reverse proxies: an exception if they run their own CrowdSec, and a service that blocks the blocklists without Docker |
+| `proxy/` | For reverse proxies: an exception if they run their own CrowdSec, and services that block bans and blocklists without Docker |
 | `test/` | The tests |
 
 ## Tested
@@ -39,10 +39,11 @@ By hand:
 - Setup, detection and `check.sh` on a real Silo server.
 - What a real Silo server logs for a wrong password in its own, a Jellyfin and an Audiobookshelf app.
 - Over IPv4 with a real Silo server: blocking and unblocking on its published port, and at an Apache
-  reverse proxy on another machine. On that proxy, the bouncer ran without Docker.
+  reverse proxy on another machine, without Docker there. That proxy also blocks a blocklist.
+- Bans at two proxies at the same time, one in the home network and one over Tailscale.
 - The plugin in a real Silo server.
 
-Not tested: blocklists at a proxy with a real Silo server, blocking over IPv6 with a real Silo server, the plugin on arm64, and JSON logs from a real
+Not tested: blocking over IPv6 with a real Silo server, the plugin on arm64, and JSON logs from a real
 server.
 
 ## Run the tests
