@@ -1,11 +1,14 @@
 # Changelog
 
-## Unreleased
+## v0.10.0
 
 - **Recently blocked**: the plugin's page now shows who was blocked in the last 7 days, when they last tried, and
   whether a ban or a blocklist did it. If you know someone there, a button lets them in for good.
 - **Reverse proxies** can tell the page whom they blocked, too. Each one needs an update for that: see
   [docs/proxy.md](docs/proxy.md#update-it). Without it, everything else keeps working.
+
+To get it, run `./update.sh`. The plugin updates itself within a day, and the connection code stays the
+same. The page starts with an empty list and fills it from then on.
 
 ## v0.9.0
 
