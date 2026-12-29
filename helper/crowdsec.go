@@ -62,6 +62,8 @@ type bouncer struct {
 	Lists string `json:"lists"`
 	// Whether the plugin can choose that. Missing in helpers before v0.9.0.
 	CanSwitch bool `json:"can_switch"`
+	// Whether a proxy says whom it turned away. Missing in helpers before v0.10.0.
+	Tells bool `json:"tells"`
 
 	own bool // it has an entry with just its name, which is the one to remove
 }
@@ -104,6 +106,11 @@ func (c *crowdsec) status(ctx context.Context) (*status, error) {
 	c.proxyLists(s.Bouncers)
 	s.CanPorts, s.Ports = true, c.ports()
 	s.Problems, s.Checked = c.problems(&s)
+	var telling []string
+	s.Turned, telling = c.turnedAway()
+	for i, b := range s.Bouncers {
+		s.Bouncers[i].Tells = b.Connected && slices.Contains(telling, b.Name)
+	}
 	return &s, errors.Join(errs[:]...)
 }
 

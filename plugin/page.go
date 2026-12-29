@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"fmt"
 	"html/template"
+	"slices"
 	"time"
 )
 
@@ -17,6 +18,7 @@ var pageHTML string
 
 var pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{
 	"left": left, "ago": ago, "lengths": func() any { return lengths }, "length": length,
+	"docs": func(page string) string { return docsURL + page },
 }).Parse(pageHTML))
 
 type page struct {
@@ -31,6 +33,20 @@ type page struct {
 	Token      string
 	Nonce      string // marks the page's own script as the only one that may run
 	overview
+}
+
+// turnedRows is what one table of those who were blocked needs.
+type turnedRows struct {
+	All       []turned
+	Proxies   bool // whether to say where
+	CanChange bool
+	Token     string
+}
+
+func (p page) TurnedRows(all []turned) turnedRows {
+	elsewhere := func(t turned) bool { return t.Where != "" }
+	proxies := len(p.ListProxies) > 0 || slices.ContainsFunc(p.Turned, elsewhere) || slices.ContainsFunc(p.MoreTurned, elsewhere)
+	return turnedRows{all, proxies, p.CanChange, p.Token}
 }
 
 func (p page) render() ([]byte, error) {

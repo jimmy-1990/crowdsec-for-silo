@@ -101,6 +101,7 @@ If you allowed changes, you can do these on the page:
 - Block everyone on a blocklist, from a link or from your own file. Links are downloaded again every day.
   Reverse proxies on other machines can block them too, and you choose which ones do.
 - Check whether an address is blocked, and why.
+- See who was blocked in the last 7 days, and let them in if you know them.
 - See which ports are open on the machine that runs Silo, and what uses them.
 
 Without the plugin, there are [commands for most of these](docs/details.md#commands).

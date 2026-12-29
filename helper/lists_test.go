@@ -87,7 +87,7 @@ func TestProxyLists(t *testing.T) {
 		}
 		return c.setting(proxiesFile)
 	}
-	if got := share(); got != "" {
+	if got := share(); got != "proxy-192.168.1.20\nproxy-192.168.1.22\n" { // they also say whom they blocked
 		t.Errorf("shared without a list: %q", got)
 	}
 	if err := c.upload("own.txt", "203.0.113.9\n"); err != nil {

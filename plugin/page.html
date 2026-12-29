@@ -1,4 +1,17 @@
 {{define "user"}}{{if .By}}{{.By}}{{if .Container}} <span class="note">(container)</span>{{end}}{{else if .Container}}A container{{else}}Unknown{{end}}{{end -}}
+{{define "turned"}}
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Last try</th><th>Address</th><th>Blocked by</th>{{if .Proxies}}<th>Where</th>{{end}}<th>Tries</th>{{if .CanChange}}<th></th>{{end}}</tr></thead>
+    <tbody>
+{{- range .All}}
+      <tr><td>{{ago .Last}}</td><td>{{.Address}}</td><td>{{if eq .By "list"}}Your blocklists{{else}}A ban{{end}}</td>{{if $.Proxies}}<td>{{or .Where "This machine"}}</td>{{end}}<td>{{.Packets}}</td>
+{{- if $.CanChange}}<td>{{if .Never}}<span class="note">Never banned now</span>{{else}}<form method="post" action="change"><input type="hidden" name="token" value="{{$.Token}}"><input type="hidden" name="action" value="allow"><input type="hidden" name="address" value="{{.Address}}"><button aria-label="Never ban {{.Address}}">Never ban</button></form>{{end}}</td>{{end}}</tr>
+{{- end}}
+    </tbody>
+  </table>
+  </div>
+{{- end -}}
 <!doctype html>
 <html lang="en">
 <head>
@@ -193,6 +206,27 @@
   </form>
   <p class="note">{{if .Blocks}}It can take a few seconds until a ban works. Don't ban your own address: you couldn't reach Silo from there anymore.
 {{- else}}Blocking is off, so for now a ban here doesn't block anyone.{{end}} For IPv6, the whole <code>/64</code> gets banned.</p>
+{{- end}}
+{{- if and .CanTurned (or .Blocks .Turned)}}
+  <h2>Recently blocked</h2>
+{{- if .Turned}}
+{{- template "turned" (.TurnedRows .Turned)}}
+{{- with .MoreTurned}}
+  <details>
+    <summary>{{len .}} more</summary>
+{{- template "turned" ($.TurnedRows .)}}
+  </details>
+{{- end}}
+  <p class="note">These tried to reach this machine{{if .ListProxies}} or a proxy{{end}} in the last 7 days and were blocked. Most are bots. The number of tries is rough, because browsers and apps try again by themselves.{{if eq .Sharing "on"}} A ban can also come from CrowdSec's community blocklist.{{end}} If you know someone here, "Never ban" lets them in again. For IPv6, that's their whole <code>/64</code>.</p>
+{{- else}}
+  <p>Nobody who's banned{{if .Blocklists}} or on your blocklists{{end}} tried to get in during the last 7 days.</p>
+{{- end}}
+{{- range .Silent}}
+  <p class="note">{{.Name}} doesn't say whom it blocked, so they're missing here. After a start, that takes a minute or two. Otherwise it needs an update, or it can't reach the port for that. <a href="{{docs "proxy.md#see-who-was-blocked"}}" target="_blank" rel="noopener noreferrer">How to fix that</a></p>
+{{- end}}
+{{- else if and .CanChange .Limits .Blocks (not .CanTurned)}}
+  <h2>Recently blocked</h2>
+  <p class="note">To see who was blocked, run <code>./update.sh</code> in the crowdsec-for-silo folder.</p>
 {{- end}}
 {{- if not (or .OnlyBans .OldHelper)}}
   <h2>Never banned</h2>

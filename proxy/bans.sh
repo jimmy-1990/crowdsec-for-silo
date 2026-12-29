@@ -1,6 +1,6 @@
 #!/bin/sh
 # Blocks everyone that CrowdSec next to Silo bans, at a reverse proxy without Docker. How to
-# install it: docs/proxy.md. Needs config.yaml and ipv6.nft next to it, nftables, CrowdSec's
+# install it: docs/proxy.md. Needs config.yaml and bans.nft next to it, nftables, CrowdSec's
 # firewall bouncer, and these settings: LAPI_ADDRESS, LAPI_PORT and BOUNCER_KEY.
 # silo-bans.service runs this. Nobody is blocked any more when it stops.
 set -eu
@@ -25,7 +25,7 @@ s|\${LAPI_ADDRESS}|$LAPI_ADDRESS|
 s|\${LAPI_PORT}|${LAPI_PORT:-8081}|
 s|\${BOUNCER_KEY}|$BOUNCER_KEY|
 E2
-nft -f "$folder/ipv6.nft"
+nft -f "$folder/bans.nft"
 crowdsec-firewall-bouncer -c "$config" &
 bouncer=$!
 trap 'kill "$bouncer" 2>/dev/null || true; wait "$bouncer" || true; remove; exit 0' TERM INT

@@ -161,6 +161,10 @@ your server has no public IPv6 address, or your router blocks incoming IPv6.
   your own address but your reverse proxy's, don't add it: see [Real addresses](#real-addresses).
 - It refuses to ban private addresses, ranges, and addresses that are never banned.
 - While blocking is off and no proxy blocks either, a ban from the page is listed but blocks nobody.
+- **Recently blocked** shows who tried to reach this machine or a [reverse proxy](proxy.md#see-who-was-blocked)
+  in the last 7 days while they were banned or on a blocklist. It's up to 2 minutes old. The firewall only
+  sees addresses, so it can't tell who it was or which site they wanted, and the number of tries is rough.
+  Bans from the community blocklist show up as bans too.
 - **Open ports** shows what's open on the machine that runs Silo, and which container or service uses
   it, up to a minute old. It can't open or close anything. An open port isn't always reachable from the
   internet: the page can't see what your router or a firewall lets through. Ports of containers usually
@@ -195,6 +199,10 @@ If you block at a reverse proxy on another machine, a second small program on Si
 finished blocklist. It only answers proxies that you've set up, and it has no access to CrowdSec.
 If your proxies are on more than one network, or on a VPN, a third one listens on the addresses there and
 passes the connections on. It has no rights on your machine, and it never listens on a public address.
+
+For **Recently blocked**, the firewall notes each address that it drops. The part that does the blocking
+reads that every minute, and the helper keeps it for 7 days, at most 1,000 addresses for each machine. Proxies
+send theirs to the small program that gives them the blocklists. It stays on your own machines.
 
 For **Open ports**, that part lists this machine's ports and the names of the services that opened
 them. It can't see the programs themselves. CrowdSec's container adds the names of your containers and
@@ -256,5 +264,3 @@ from `setup.sh` is.
 - **Silo Direct** hasn't been tested.
 - **CrowdSec can read container details**, including environment variables. It reaches Docker
   through a proxy that only allows reading.
-- **After removing everything**, an empty firewall table, `crowdsec6-silo`, stays until the next
-  reboot if blocking was on. It blocks nothing.

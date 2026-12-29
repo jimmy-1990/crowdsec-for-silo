@@ -18,8 +18,9 @@ RUN set -eu; \
     install -m 0755 "/tmp/crowdsec-firewall-bouncer-${VERSION}/crowdsec-firewall-bouncer" /usr/local/bin/; \
     rm -rf /tmp/*
 COPY config.yaml /etc/bouncer.yaml
-COPY ipv6.nft /etc/ipv6.nft
+COPY bans.nft /etc/bans.nft
 COPY THIRD_PARTY_LICENSES.txt /THIRD_PARTY_LICENSES.txt
+COPY blocked.sh /blocked.sh
 COPY blocklist.sh /blocklist.sh
 COPY lists.sh /lists.sh
 COPY ports.sh /ports.sh

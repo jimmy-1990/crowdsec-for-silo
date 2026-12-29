@@ -2,8 +2,9 @@
 # Blocks the blocklists from the Silo plugin's page at a reverse proxy on another machine. Asks
 # Silo's machine for them every minute. Runs until it's stopped, and then nothing on them is
 # blocked any more. start.sh runs this in the bouncer's container. Without Docker, see
-# docs/proxy.md. Needs blocklist.sh next to it, nftables, curl, and these settings from the
-# command that setup.sh --proxy prints: LAPI_ADDRESS, LISTS_PORT and BOUNCER_KEY.
+# docs/proxy.md. It also tells Silo's machine whom the firewall here turned away, for that page.
+# Needs blocklist.sh and blocked.sh next to it, nftables, curl, and these settings from the command
+# that setup.sh --proxy prints: LAPI_ADDRESS, LISTS_PORT and BOUNCER_KEY.
 set -eu
 umask 077
 export LISTS_FOLDER="${LISTS_FOLDER:-/lists}" # blocklist.sh uses it too
@@ -11,6 +12,7 @@ list=$LISTS_FOLDER/blocklist
 new=$LISTS_FOLDER/new
 answer=$LISTS_FOLDER/answer
 blocklist=$(dirname "$0")/blocklist.sh
+turned_away=$(dirname "$0")/blocked.sh
 blocked=unknown # the version in the firewall, or nothing. There can be one left over from a crash.
 tried= # the last version that this tried to load
 retry=0 # when to try that one again after a problem
@@ -46,6 +48,20 @@ E2
       say "Silo's machine doesn't accept this proxy's key for the blocklists. If you just set it up, that takes up to 2 minutes. Otherwise run ./setup.sh --proxy there again, and the command that it prints here." ;;
     *) say "Couldn't get the blocklists from $LAPI_ADDRESS, port $LISTS_PORT. The next try is in a minute. Until it works, the ones from before are used for up to 2 days." ;;
   esac
+  rm -f "$new"
+}
+
+# Tells Silo's machine who was blocked here. If it's older than v0.10.0, it doesn't want to know.
+report() {
+  case "$(cat "$answer")" in 200|204|304) ;; *) return 0 ;; esac
+  [ -x "$turned_away" ] || return 0 # it's missing if only the other files were updated
+  "$turned_away" > "$new" || return 0
+  curl -s --noproxy '*' --connect-timeout 10 --max-time 30 -o /dev/null -H "Content-Type: text/plain" \
+    -H @- --data-binary "@$new" "http://$LAPI_ADDRESS:$LISTS_PORT/blocked" <<E2 &
+Authorization: Bearer $BOUNCER_KEY
+E2
+  child=$!
+  finish || true
   rm -f "$new"
 }
 
@@ -90,6 +106,7 @@ trap '[ -z "$child" ] || { kill "$child" 2>/dev/null || true; wait "$child" || t
   "$blocklist" unload; exit 0' TERM INT
 while :; do
   ask
+  report
   update
   sleep "${LISTS_EVERY:-60}" &
   child=$!

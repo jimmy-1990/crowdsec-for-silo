@@ -57,6 +57,8 @@ type status struct {
 	Problems []problem `json:"problems"`
 	// Whether CrowdSec's container looked for problems in the last few minutes.
 	Checked bool `json:"checked"`
+	// Whom the firewalls turned away, the latest first. Missing in helpers before v0.10.0.
+	Turned []turned `json:"turned"`
 }
 
 func newHandler(key string, changes bool, getStatus func(context.Context) (*status, error), makeChange func(context.Context, change) error, find func(context.Context, string) (*visitor, error), lookup func(context.Context, string) (*found, error), upload func(string, string) error) http.Handler {
@@ -188,6 +190,9 @@ func main() {
 		for {
 			c.blocklists.follow(context.Background())
 			if err := c.shareProxies(context.Background()); err != nil {
+				log.Print(err)
+			}
+			if err := c.keepTurned(); err != nil {
 				log.Print(err)
 			}
 			time.Sleep(time.Minute)

@@ -268,7 +268,7 @@ machine's private address, then run: ./setup.sh --plugin"
 remove_plugin() {
   docker compose --profile plugin rm -sf helper
   # Nobody updates the page's blocklists anymore, so they shouldn't block anyone either.
-  crowdsec sh -c 'rm -f /settings/blocklist /settings/lists.json /settings/list-* /settings/proxies*' ||
+  crowdsec sh -c 'rm -f /settings/blocklist /settings/lists.json /settings/list-* /settings/proxies* /settings/blocked-*' ||
     echo "Blocklists from the plugin, if there are any, stop blocking in 2 days."
   set_setting COMPOSE_PROFILES "$(echo ",$(setting COMPOSE_PROFILES)," | sed 's/,plugin,/,/; s/^,*//; s/,*$//')"
   set_setting PLUGIN_KEY ""
